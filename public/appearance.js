@@ -1,0 +1,177 @@
+'use strict';
+// Appearance stays in this browser. No extra polling, animation loop or network font.
+(()=>{
+
+  const root=document.documentElement;
+  const read=(key,fallback)=>{try{return localStorage.getItem(key)??fallback;}catch{return fallback;}};
+  const write=(key,value)=>{try{localStorage.setItem(key,value);}catch{}};
+  const scenes=new Set(['auto','moonlit','cloudsea','none']);
+  const fonts=new Set(['editorial','clean']);
+  let scene=read('desk.scene','auto');if(!scenes.has(scene))scene='auto';
+  let font=read('desk.font','editorial');if(!fonts.has(font))font='editorial';
+  let strength=Number(read('desk.sceneStrength','80'));if(!Number.isFinite(strength))strength=80;
+  strength=Math.max(0,Math.min(100,strength));
+  root.dataset.scene=scene;root.dataset.font=font;
+  root.style.setProperty('--scene-strength',String(strength/100));
+  document.addEventListener('DOMContentLoaded',()=>{
+    const dialog=document.getElementById('appearanceDialog');
+    const slider=document.getElementById('sceneStrength');
+    const value=document.getElementById('sceneStrengthValue');
+    const select=document.getElementById('fontStyle');
+    function reflect(){
+      dialog.querySelectorAll('[data-scene-choice]').forEach(button=>{
+        const active=button.dataset.sceneChoice===scene;button.setAttribute('aria-pressed',String(active));
+      });
+      slider.value=String(strength);slider.disabled=scene==='none';value.textContent=`${strength}%`;
+      select.value=font;
+    }
+    document.getElementById('appearanceBtn').addEventListener('click',()=>{reflect();dialog.showModal();});
+    document.getElementById('closeAppearance').addEventListener('click',()=>dialog.close());
+    document.getElementById('appearanceDone').addEventListener('click',()=>dialog.close());
+    dialog.addEventListener('click',event=>{
+      const button=event.target.closest('[data-scene-choice]');
+      if(!button||!scenes.has(button.dataset.sceneChoice))return;
+      scene=button.dataset.sceneChoice;root.dataset.scene=scene;write('desk.scene',scene);reflect();
+    });
+    slider.addEventListener('input',()=>{
+      strength=Number(slider.value);root.style.setProperty('--scene-strength',String(strength/100));
+      write('desk.sceneStrength',String(strength));value.textContent=`${strength}%`;
+    });
+    select.addEventListener('change',()=>{font=fonts.has(select.value)?select.value:'editorial';root.dataset.font=font;write('desk.font',font);});
+    document.getElementById('appearanceReset').addEventListener('click',()=>{
+      scene='auto';font='editorial';strength=80;root.dataset.scene=scene;root.dataset.font=font;
+      root.style.setProperty('--scene-strength','.8');write('desk.scene',scene);write('desk.font',font);write('desk.sceneStrength','80');reflect();
+    });
+    reflect();
+  });
+})();
+
+document.addEventListener('DOMContentLoaded', () => {
+  const I18n = DeskI18n;
+  const slots = ['moonlit', 'cloudsea'];
+  const urls = new Map();
+  const root = document.documentElement;
+  const dialog = document.getElementById('appearanceDialog');
+  const reset = document.getElementById('appearanceReset');
+  const status = document.getElementById('imageStatus');
+  let busy = true;
+
+  async function imageTransaction(mode, action) {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('codex-usage-desk-appearance', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('images', { keyPath: 'slot' });
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('images', mode);
+        const request = action(tx.objectStore('images'));
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  function showImage(slot, blob) {
+    const old = urls.get(slot);
+    const prefix = '--' + slot;
+    if (blob) {
+      const url = URL.createObjectURL(blob);
+      urls.set(slot, url);
+      root.style.setProperty(prefix + '-image', 'url("' + url + '")');
+      root.style.setProperty(prefix + '-align', '50%');
+      root.style.setProperty(prefix + '-focus', '50%');
+    } else {
+      urls.delete(slot);
+      for (const suffix of ['-image', '-align', '-focus']) root.style.removeProperty(prefix + suffix);
+    }
+    if (old) URL.revokeObjectURL(old);
+  }
+
+  function setBusy(value) {
+    busy = value;
+    reset.disabled = value;
+    for (const button of dialog.querySelectorAll('[data-image-pick]')) button.disabled = value;
+    for (const button of dialog.querySelectorAll('[data-image-restore]')) {
+      button.disabled = value || !urls.has(button.dataset.imageRestore);
+    }
+  }
+
+  async function readImage(file) {
+    if (file.size > 25 * 1024 * 1024) throw new Error(I18n.t('请选择不超过 25 MB 的图片。'));
+    const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    const startsWith = magic => magic.every((byte, i) => header[i] === byte);
+    let type;
+    if (startsWith([137, 80, 78, 71, 13, 10, 26, 10])) type = 'image/png';
+    if (startsWith([255, 216, 255])) type = 'image/jpeg';
+    if (startsWith([82, 73, 70, 70]) && String.fromCharCode(...header.slice(8)) === 'WEBP') type = 'image/webp';
+    const invalid = I18n.t('请选择可打开的 PNG、JPEG 或 WebP 图片。');
+    if (!type) throw new Error(invalid);
+    const blob = file.slice(0, file.size, type);
+    const url = URL.createObjectURL(blob);
+    try {
+      const preview = new Image();
+      preview.src = url;
+      await preview.decode();
+      return blob;
+    } catch {
+      throw new Error(invalid);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function changeImage(slot, file) {
+    if (busy) return;
+    setBusy(true);
+    status.textContent = '';
+    try {
+      let blob;
+      if (file) {
+        try {
+          blob = await readImage(file);
+        } catch (error) {
+          status.textContent = error.message;
+          return;
+        }
+      }
+      await imageTransaction('readwrite', store => {
+        if (blob) return store.put({ slot, blob });
+        return slot ? store.delete(slot) : store.clear();
+      });
+      if (slot) showImage(slot, blob);
+      else for (const item of slots) showImage(item, null);
+      if (!blob) status.textContent = I18n.t('已恢复内置背景。');
+      else if (slot === 'moonlit') status.textContent = I18n.t('已更换深色背景。');
+      else status.textContent = I18n.t('已更换浅色背景。');
+    } catch {
+      status.textContent = I18n.t('浏览器无法保存图片。请检查站点存储空间和权限。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  for (const slot of slots) {
+    const input = document.getElementById('file-' + slot);
+    dialog.querySelector('[data-image-pick="' + slot + '"]').addEventListener('click', () => input.click());
+    dialog.querySelector('[data-image-restore="' + slot + '"]').addEventListener('click', () => changeImage(slot));
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      input.value = '';
+      if (file) changeImage(slot, file);
+    });
+  }
+  reset.addEventListener('click', () => { if (urls.size) changeImage(null); });
+  setBusy(true);
+  imageTransaction('readonly', store => store.getAll())
+    .then(records => {
+      for (const { slot, blob } of records) {
+        if (slots.includes(slot) && blob instanceof Blob) showImage(slot, blob);
+      }
+    })
+    .catch(() => { status.textContent = I18n.t('此浏览器无法读取已保存的背景。'); })
+    .finally(() => setBusy(false));
+});

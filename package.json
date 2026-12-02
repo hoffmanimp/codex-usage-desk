@@ -1,0 +1,25 @@
+{
+  "name": "codex-usage-desk",
+  "version": "0.3.0",
+  "private": true,
+  "description": "A local, read-only Codex usage and throughput dashboard powered by ccusage.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "test": "node --no-warnings --test test/*.test.js",
+    "package": "node scripts/package-release.js"
+  },
+  "dependencies": {
+    "ccusage": "20.0.30"
+  },
+  "devDependencies": {
+    "acorn": "8.15.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hoffmanimp/codex-usage-desk.git"
+  }
+}

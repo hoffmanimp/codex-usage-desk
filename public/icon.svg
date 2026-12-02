@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Codex Usage Desk — Moon and star</title>
+  <style>
+    .moon{fill:#35536f}.star{fill:#906b3d}
+    @media(prefers-color-scheme:dark){.moon{fill:#dce8f2}.star{fill:#d9c399}}
+  </style>
+  <path class="moon" d="M21 3C12 1 4 7 4 16C4 25 13 31 22 28C26 27 29 24 30 20C24 24 17 22 14 17C11 12 14 6 21 3Z"/>
+  <path class="star" d="m25 2 1.7 4.3L31 8l-4.3 1.7L25 14l-1.7-4.3L19 8l4.3-1.7Z"/>
+</svg>

@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.3.0 — 2026-12-02
+
+- Added separate personal backgrounds for dark and light mode, with local browser storage and per-image restore.
+- Updated both bundled illustrations and their previews.
+- Generalized the Windows user-profile check in release packaging.
+
+## 0.2.0 — 2026-11-26
+
+- Added Chinese / English interface switching, including dialogs, tooltips, errors and charts. User content and stored metrics retain their original values.
+- Added a Windows setup wizard with desktop shortcuts, optional launch with Codex Desktop, and manual mode.
+- Made start and stop launchers independent of the installation path. Kept the black-moon start and red-moon stop icons.
+- Added source packaging with an archive file manifest, hashes and private-data exclusions.
+- Included conversation totals with nested subagents, frozen cost breakdowns, quota history and read-only manual reset-credit counts developed after the initial release.
+- Preserved local-only usage collection, bounded background work and existing frozen charges.
+
+## 0.1.0
+
+- Initial local Codex usage dashboard with response timing and versioned API-equivalent pricing.
