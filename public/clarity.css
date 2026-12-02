@@ -1,7 +1,7 @@
 /* Scope and meaning belong in labels; longer definitions open on demand. */
 span[data-i18n]{display:contents;font:inherit}
-.page-header{flex-wrap:wrap;gap:14px}.header-actions{flex-wrap:wrap}.language-select{min-width:88px;padding:7px 9px;font-size:12px;color:var(--text)}
-@media(max-width:640px){.page-header .header-actions{left:14px;right:14px;width:auto;justify-content:flex-start;gap:7px}.page-header .status-pill{margin-right:0}.language-select{min-width:78px}}
+.language-select{min-width:88px;padding:7px 9px;font-size:12px;color:var(--text)}
+@media(max-width:640px){.page-header .status-pill{margin-right:0}.language-select{min-width:78px}}
 .scope-toolbar{align-items:flex-start;gap:16px;flex-wrap:wrap}
 .scope-controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .scope-title{font-size:14px;color:var(--text);font-weight:500}

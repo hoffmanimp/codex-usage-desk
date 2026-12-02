@@ -59,24 +59,28 @@ body::before {
 :root[data-theme=light] .brand-mark .logo-ticks {stroke:#547d9d}
 .page-header {
   position:relative;isolation:isolate;overflow:hidden;min-height:186px;
-  padding:29px 30px;margin-bottom:25px;border:1px solid var(--line);border-radius:16px;
+  display:grid;grid-template-columns:minmax(0,1fr) min(53%,660px);
+  grid-template-rows:1fr 1fr;grid-template-areas:"title art" "controls art";gap:0;
+  padding:0;margin-bottom:25px;border:1px solid var(--line);border-radius:16px;
   background:var(--sidebar);align-items:center;box-shadow:var(--shadow);
 }
 .page-header::before {
-  content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;
+  content:"";grid-area:art;align-self:stretch;z-index:-2;pointer-events:none;
   background-image:var(--scene-image);background-repeat:no-repeat;
-  left:auto;width:min(76%, 660px);
   background-size:cover;background-position:var(--scene-align) var(--scene-y);
   mask-image:linear-gradient(to right, transparent, #000 24%);
   opacity:var(--scene-strength);
 }
 .page-header::after {content:"";position:absolute;inset:0;z-index:-1;background:var(--hero-mask);pointer-events:none}
-.page-header>div:first-child {padding-top:7px}
+.header-title {grid-area:title;align-self:end;min-width:0;padding:20px 20px 0 29px}
 .eyebrow {font-family:var(--font-number);font-size:10px;letter-spacing:.22em;color:var(--blue);margin-bottom:13px}
 h1 {font-family:var(--font-title);font-size:35px;font-weight:650;letter-spacing:.09em;line-height:1.35}
 .header-period {font-family:var(--font-number);font-size:11px;letter-spacing:.04em;align-self:flex-end;margin-bottom:7px}
 .subtitle {font-size:12px;letter-spacing:.05em;line-height:1.8;margin-top:12px;color:var(--muted)}
-.header-actions {position:absolute;top:16px;right:18px;gap:9px}
+.header-actions {
+  grid-area:controls;align-self:start;justify-content:flex-start;flex-wrap:wrap;
+  min-width:0;gap:8px;margin:12px 16px 20px 29px;
+}
 .header-actions .icon-button,.appearance-trigger {background:color-mix(in srgb,var(--sidebar) 88%,transparent);border-color:color-mix(in srgb,var(--text) 18%,transparent)}
 .status-pill {font-size:10px;background:color-mix(in srgb,var(--sidebar) 88%,transparent);padding:5px 9px;border-radius:5px}
 .appearance-trigger {display:flex;gap:6px;align-items:center;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;color:var(--text);font-size:11px}
@@ -152,14 +156,19 @@ dialog {background:var(--panel)}
 @media(max-width:960px){.sidebar nav{margin-top:28px}}
 @media(max-width:640px){.pricing-title{gap:9px}.pricing-heading{align-items:stretch}.pricing-last{font-size:10px}}
 :root[data-scene=none] .page-header::after {background:none}
-@media(min-width:1550px){.page-header::before{width:min(74%, 780px)}}
+@media(min-width:1550px){.page-header{grid-template-columns:minmax(0,1fr) min(53%,780px)}}
 @media(max-width:1180px){h1{font-size:32px}.metric-value{font-size:30px}.metric-meta,.metric-foot{font-size:10px}.header-period{display:none}}
-@media(max-width:960px){.page-header{min-height:186px;padding:26px}.metric-value{font-size:33px}}
+@media(max-width:960px){.header-title{padding-left:22px}.header-actions{margin-left:22px}.metric-value{font-size:33px}}
 @media(max-width:640px){
-  .page-header{min-height:205px;padding:56px 21px 24px;border-radius:13px;margin-bottom:20px}
-  .page-header::before{top:38px;width:82%}
+  .page-header{
+    grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);grid-template-rows:auto minmax(132px,1fr);
+    grid-template-areas:"controls controls" "title art";min-height:190px;border-radius:13px;margin-bottom:20px;
+  }
+  .header-title{align-self:center;padding:12px 0 16px 16px}
+  .header-title h1{font-size:clamp(20px,6.25vw,29px)}
+  .page-header::before{background-position:var(--scene-align) var(--scene-y)}
   .page-header::after{background:var(--hero-mask)}
-  .header-actions{top:12px;right:12px;gap:6px}.status-pill{font-size:9px;padding:5px 6px}
+  .header-actions{margin:12px 14px 8px;gap:7px}.status-pill{font-size:9px;padding:5px 6px}
   .appearance-trigger{font-size:10px;padding:0 8px;gap:4px}.appearance-trigger svg{width:12px}
   h1{font-size:29px;letter-spacing:.055em}.eyebrow{font-size:8px;margin-bottom:10px}.subtitle{font-size:10px;letter-spacing:0;max-width:220px;margin-top:10px}
   .metric-card{padding:15px 13px}.metric-value{font-size:28px}.metric-label{font-size:11px}.metric-meta,.metric-foot{font-size:10px}

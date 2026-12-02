@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-02
+
+- Moved language, collection status and appearance controls to the left of the header artwork. Narrow screens give the controls their own row above the illustration.
+
 ## 0.3.0 — 2026-12-02
 
 - Added separate personal backgrounds for dark and light mode, with local browser storage and per-image restore.
