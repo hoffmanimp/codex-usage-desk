@@ -2,7 +2,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { shouldRefreshHistory } = require('../lib/history');
-const { select, csvCell, csv, agentLabel } = require('../public/requests');
+const { select, matchesModel, csvCell, csv, agentLabel } = require('../public/requests');
+
+test('model searches accept shorthand without changing the original ID or the exact model filter', () => {
+  const model = 'gpt-6.3-astra';
+  const rows = [{ model, at: 1 }, { model: 'gpt-6.2-astra', at: 2 }];
+  for (const query of ['63a', '6.3 Astra', '  GPT‑6.3 ASTRA ', 'gpt-6.3-astra']) {
+    assert.equal(matchesModel(model, query), true);
+    assert.equal(matchesModel('gpt-6.2-astra', query), false);
+    assert.deepEqual(select(rows, { query }).map(r => r.model), [model]);
+  }
+  assert.equal(matchesModel('gpt-6.3-sol', '63a'), false);
+  assert.equal(matchesModel(model, '___'), false);
+  assert.equal(matchesModel(model, ''), true);
+  assert.deepEqual(select(rows, { model: 'gpt-6.2-astra', query: '63a' }), []);
+});
 
 test('history refresh remains due during continuous output, waits for published data, and respects visibility/pause/cooldown', () => {
   const now = Date.parse('2026-10-23T06:00:00Z');

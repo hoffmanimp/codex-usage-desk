@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 — 2026-12-12
+
+- Price history and recent responses now recognize model shorthand such as `63a` and `6.3 Astra`. Price history shows a message when a version has no matching models.
+- The offline cost reference now names models with missing rates and labels partial estimates. If all rates are missing, it shows the estimate as unavailable.
+
 ## 0.3.1 — 2026-12-02
 
 - Moved language, collection status and appearance controls to the left of the header artwork. Narrow screens give the controls their own row above the illustration.

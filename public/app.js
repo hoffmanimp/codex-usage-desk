@@ -51,6 +51,23 @@ async function poll() {
   } finally { if(current===sequence&&!document.hidden)timer=setTimeout(poll,interval); }
 }
 
+function offlineCostReference(history) {
+  if (!history.available) return I18n.t('离线参考：—');
+  const missing = new Set();
+  let hasPricedUsage = false;
+  for (const day of history.daily) {
+    for (const [model, usage] of Object.entries(day.models || {})) {
+      if (usage.missingPricing) missing.add(model);
+      else if (usage.totalTokens > 0) hasPricedUsage = true;
+    }
+  }
+  if (!missing.size) return I18n.tpl`离线参考 ${amount(history.total.cost)}`;
+  const label = hasPricedUsage
+    ? I18n.tpl`离线参考（部分模型）${amount(history.total.cost)}`
+    : I18n.t('离线参考暂不可用');
+  return I18n.tpl`${label} · ccusage 离线价表缺少 ${[...missing].join(I18n.lang === 'en' ? ', ' : '、')} 的单价。`;
+}
+
 function render() {
   const {history:h,historyStatus:hs,collector:c,live:l,resources:r,now}=data;
   $('headerDate').textContent=dayFormatter.format(now);
@@ -73,7 +90,7 @@ function render() {
   metric('cost',data.versionedCost?.amount!=null?amount(data.versionedCost.amount):'—');
   const vc=data.versionedCost;
   $('versionCostCoverage').textContent=vc?I18n.tpl`${vc.priced} / ${vc.records} 次响应已计价`:I18n.t('等待计价');
-  $('legacyCostReference').textContent=h.available?I18n.tpl`离线参考 ${amount(h.total.cost)}`:I18n.t('离线参考：—');
+  $('legacyCostReference').textContent=offlineCostReference(h);
   $('costCoverageBadge').textContent=vc?.assumed?I18n.t('含档位假设'):vc?.unpriced?I18n.t('部分计价'):'USD';
   $('costCoverageBadge').title=vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('API 等价估算，非实际账单');
   renderPricing();
@@ -149,16 +166,20 @@ function renderPricing(){
 }
 function renderPriceRates(){
   if(!viewedPriceVersion)return;
-  const v=viewedPriceVersion,search=$('priceModelSearch').value.toLowerCase(),context=$('priceLongContext').checked?'long':'short';
+  const v=viewedPriceVersion,search=$('priceModelSearch').value,context=$('priceLongContext').checked?'long':'short';
   const rows=[];
   for(const [model,tiers]of Object.entries(v.models)){
-    if(!model.toLowerCase().includes(search))continue;
+    if (!DeskRequests.matchesModel(model, search)) continue;
     for(const [tier,rates]of Object.entries(tiers)){
       const lifecycle=v.deprecations[model];
       rows.push(`<tr><td>${esc(model)}${lifecycle?I18n.tpl`<span class="sub">公告下架：${esc(lifecycle.shutdownDate)}</span>`:''}</td><td>${esc(tier)}</td>${rates[context].map((n,i)=>`<td class="numeric">${i===2&&rates.cacheWrites?.[context]?Object.entries(rates.cacheWrites[context]).map(([ttl,value])=>`${esc(ttl)} ${value==null?'—':`$${value}`}`).join('<br>'):n==null?'—':`$${n}`}</td>`).join('')}</tr>`);
     }
   }
-  $('priceRates').innerHTML=I18n.t('<table><thead><tr><th>模型</th><th>档位</th><th>输入</th><th>缓存读</th><th>缓存写</th><th>输出</th></tr></thead><tbody>')+rows.join('')+'</tbody></table>';
+  if (!rows.length) {
+    $('priceRates').textContent = I18n.t('此版本没有匹配的模型。');
+  } else {
+    $('priceRates').innerHTML=I18n.t('<table><thead><tr><th>模型</th><th>档位</th><th>输入</th><th>缓存读</th><th>缓存写</th><th>输出</th></tr></thead><tbody>')+rows.join('')+'</tbody></table>';
+  }
   $('priceVersionInfo').textContent=I18n.tpl`发现 ${fullTime(v.observedAt)} · 生效时间未确认 · USD / 百万 token · ${context==='long'?'>':'≤'} ${Object.values(v.models)[0]?.standard?.threshold||272000} 输入 token`;
   const kinds={baseline:I18n.t('基线'),added:I18n.t('新增'),missing:I18n.t('不再列价'),changed:I18n.t('调价'),deprecation:I18n.t('下架公告')};
   $('priceChanges').textContent=I18n.t('该版本变更：')+v.changes.map(c=>`${kinds[c.kind]||c.kind} ${c.kind==='baseline'?I18n.t(c.model):c.model}${c.shutdownDate?' ('+c.shutdownDate+')':''}`).join(I18n.lang==='en'?'; ':'；');
