@@ -1,6 +1,6 @@
 {
   "name": "codex-usage-desk",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "A local, read-only Codex usage and throughput dashboard powered by ccusage.",
   "license": "MIT",

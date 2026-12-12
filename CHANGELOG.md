@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 — 2026-12-12
+
+- Filtered timing outliers by model and service tier in speed charts, averages, session details and CSV exports. Generation and end-to-end timings are checked independently.
+- Added a count of affected responses to the chart. Existing usage records, charges and whole-window throughput retain all output tokens.
+
 ## 0.3.2 — 2026-12-12
 
 - Price history and recent responses now recognize model shorthand such as `63a` and `6.3 Astra`. Price history shows a message when a version has no matching models.

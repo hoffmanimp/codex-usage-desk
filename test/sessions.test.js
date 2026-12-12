@@ -29,6 +29,29 @@ function fixture(options={}) {
 }
 const request=(kind='list',extra={})=>({kind,scope:'agent',days:1,page:0,sort:'tokens',q:'',...extra});
 
+test('stored timing outliers are screened in session totals, model details and rows without rewriting charges',async()=>{
+  const f=fixture();
+  try {
+    const burst=record('burst','s1',{output:665,reasoning:484,stream:78,duration:26431,firstDelay:26353});
+    f.put(burst);
+    f.put(record('ordinary'));
+    const original=f.db.prepare('SELECT r.data,c.data AS charge FROM responses r JOIN charges c USING(id) WHERE r.id=?').get('burst');
+    const detail=await f.analytics.query(request('detail',{id:'s1'}));
+    const row=detail.rows.find(r=>r.id==='burst');
+    assert.equal(row.stream,null);
+    assert.equal(row.streamReason,'timing_outlier');
+    assert.equal(row.duration,26431);
+    assert.equal(row.pricing.amount,charge(burst).amount);
+    assert.equal(detail.session.priced,2);
+    assert.equal(detail.session.output,765);
+    assert.equal(detail.session.timedCount,2);
+    assert.equal(detail.session.streamCount,1);
+    assert.equal(detail.session.generationTps,20);
+    assert.equal(detail.models[0].generationTps,20);
+    assert.deepEqual(f.db.prepare('SELECT r.data,c.data AS charge FROM responses r JOIN charges c USING(id) WHERE r.id=?').get('burst'),original);
+  } finally {f.close();}
+});
+
 test('frozen costs decompose into disjoint input/read/write/output using their original version and context',()=>{
   const original=version(),later=version('v2',20),r=record('r'),frozen=charge(r,original);
   const before=JSON.stringify(frozen),result=explainCharge(frozen,new Map([[original.id,original],[later.id,later]]));

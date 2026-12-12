@@ -105,7 +105,7 @@ const server = http.createServer((req, res) => {
     const historyStatus = history.status();
     historyStatus.pending = !!historyStatus.capturedAt && (lastChanged > historyStatus.sourceCapturedAt || dayKey(historyStatus.capturedAt) !== dayKey(now));
     return json(res, 200, { now, nonce, history: summary, pricing:pricing.status(), versionedCost,
-      historyStatus, live: summarizeSpeed(cache.rows, now, seconds), recent: cache.recent,
+      historyStatus, live: summarizeSpeed(cache.rows, now, seconds, cache.speedLimits), recent: cache.recent,
       quota: cache.quota, quotaStatus: cache.quotaStatus, resetCredits: resetCredits.status(),
       collector: { ...cache.collector, error: workerError || (cache.collector.failedFiles ? `${cache.collector.failedFiles} 个本机日志暂时无法读取，后台将重试。` : null) }, resources });
   }

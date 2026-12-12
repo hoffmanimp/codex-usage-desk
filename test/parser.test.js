@@ -64,6 +64,57 @@ test('genuine short generation timing is preserved without a TPS ceiling',()=>{
   p.feed(row('event_msg',{type:'item_completed',item:{type:'AgentMessage',id:'fast'},started_at_ms:origin+1000,completed_at_ms:origin+1100},1.1));
   const r=p.feed(usage('fast',1.2,{output_tokens:500}));
   assert.equal(r.stream,100);assert.equal(r.streamReason,null);assert.equal(r.output*1000/r.stream,5000);
+  assert.equal(summarizeSpeed([r], origin+2000, 60).generation,5000);
+});
+
+test('a buffered reasoning summary excludes only generation timing, even in a sparse window', () => {
+  const p=parser();
+  p.feed(row('event_msg',{type:'task_started'},0));
+  p.feed(row('event_msg',{type:'item_completed',item:{type:'Reasoning',id:'r',summary_text:['summary'],raw_content:[]},
+    started_at_ms:origin+26353,completed_at_ms:origin+26358},26.358));
+  p.feed(row('response_item',{type:'reasoning',id:'r'},26.398));
+  p.feed(row('response_item',{type:'custom_tool_call',id:'t'},26.431));
+  const r=p.feed(usage('burst',26.466,{output_tokens:665,reasoning_output_tokens:484}));
+  assert.equal(r.stream,78);
+  const normal={at:origin+25000,output:100,stream:4000,duration:5000};
+  const summary=summarizeSpeed([normal,Object.freeze(r)],origin+30000,60);
+  assert.equal(summary.count,2);
+  assert.equal(summary.outlierCount,1);
+  assert.equal(summary.streamCount,1);
+  assert.equal(summary.timedCount,2);
+  assert.equal(summary.generation,25);
+  assert.equal(summary.median,25);
+  assert.equal(summary.points[1].generation,null);
+  assert.equal(summary.points[1].effective,665000/26431);
+  assert.equal(summary.throughput,765/60);
+  assert.equal(r.stream,78);
+});
+
+test('clock outliers do not set the chart scale or bias either speed and never drop usage', () => {
+  const now=100000;
+  const normal=Array.from({length:10},(_,i)=>({at:now-i*1000,model:'m',tier:'default',output:120,stream:4000,duration:6000}));
+  const burst={...normal[0],output:900,stream:900,duration:3000};
+  const result=summarizeSpeed([...normal,burst],now,60);
+  assert.equal(result.generation,30);
+  assert.equal(result.effective,20);
+  assert.equal(result.tokens,2100);
+  assert.equal(result.outlierCount,1);
+  assert.deepEqual(result.points.at(-1),{at:now,output:900,effective:null,generation:null});
+  const instant=summarizeSpeed([{at:now,output:80,stream:1,duration:18}],now,60);
+  assert.equal(instant.generation,null);
+  assert.equal(instant.effective,null);
+  assert.equal(instant.throughput,80/60);
+  const sparseStreams=normal.map(r=>({...r,stream:null}));
+  const badClocks={...normal[0],output:665,stream:78,duration:100};
+  const sparse=summarizeSpeed([...sparseStreams,badClocks],now,60);
+  assert.equal(sparse.generation,null);
+  assert.equal(sparse.effective,20);
+  assert.equal(sparse.outlierCount,1);
+  for(const different of [{model:'faster-model'},{tier:'priority'}]) {
+    const mixed=summarizeSpeed([...normal,{...burst,...different}],now,60);
+    assert.equal(mixed.points.at(-1).generation,1000);
+    assert.equal(mixed.outlierCount,0);
+  }
 });
 
 test('inherited parent ledgers and parent model output do not become child usage',()=>{

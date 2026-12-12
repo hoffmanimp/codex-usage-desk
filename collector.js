@@ -8,6 +8,7 @@ const { createZstdDecompress, constants: zstdConstants } = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 const { UsageParser } = require('./lib/parser');
 const { dayStart } = require('./lib/metrics');
+const { screenTiming } = require('./lib/timing');
 const { quoteResponse } = require('./lib/pricing');
 const { historyRow, HISTORY_SOURCE_VERSION } = require('./lib/history-source');
 const { ZstdFrames } = require('./lib/zstd-frames');
@@ -232,14 +233,19 @@ async function publish() {
   try {
   const now = Date.now();
   const rows = rowQuery.all(now - 15 * 60000).map(r => JSON.parse(r.data));
+  const speedLimits = sessionAnalytics.speedLimits();
   const chargeById=db.prepare('SELECT data FROM charges WHERE id=?');
-  const recent = recentQuery.all().map(r => {const record=JSON.parse(r.data);record.pricing=JSON.parse(chargeById.get(record.id)?.data||'null');return record;});
+  const recent = recentQuery.all().map(r => {
+    const record = screenTiming(JSON.parse(r.data), speedLimits);
+    record.pricing = JSON.parse(chargeById.get(record.id)?.data || 'null');
+    return record;
+  });
   if(!paused)await sessionAnalytics.agents.read(recent.map(r=>r.thread));
   if(sessionAnalytics.closed)return;
   for(const record of recent){const metadata=sessionAnalytics.agents.label({id:record.thread,project:record.project});record.agent=metadata.agent;record.sessionTitle=metadata.title;}
   const todayCount = countQuery.get(dayStart(now)).n;
   const pricingDays=chargeGroups.all(now-30*86400000);
-  parentPort.postMessage({ type: 'snapshot', rows, recent, quota: quotas.current(), quotaStatus: quotas.status(), pricingDays, pricingPending:chargeCursor!==null, collector: { ...stats, paused,
+  parentPort.postMessage({ type: 'snapshot', rows, recent, speedLimits, quota: quotas.current(), quotaStatus: quotas.status(), pricingDays, pricingPending:chargeCursor!==null, collector: { ...stats, paused,
     backlog: queue.size+archives.size+(activeArchive?1:0), discovered, scanning, busy, failedFiles:failures.size,
     unresolvedParents:[...requiredParents].filter(id=>!sourcePaths.has(id)).length,
     sourceReady:discovered&&!scanning&&!busy&&!queue.size&&!archives.size&&!activeArchive&&!failures.size,
