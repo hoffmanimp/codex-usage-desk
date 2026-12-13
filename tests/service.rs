@@ -1,0 +1,289 @@
+use reqwest::blocking::Client;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    net::TcpListener,
+    path::Path,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    dir: TempDir,
+    client: Client,
+    child: Child,
+    base: String,
+}
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("home/sessions")).unwrap();
+        fs::create_dir_all(dir.path().join("state/pricing")).unwrap();
+        fs::write(
+            dir.path().join("state/pricing/state.json"),
+            json!({"schema":1,"nextCheck":4102444800000_i64,"versions":[],"sources":{}})
+                .to_string(),
+        )
+        .unwrap();
+        Self::start(dir)
+    }
+    fn start(dir: TempDir) -> Self {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(8))
+            .build()
+            .unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codex-usage-desk"));
+        cmd.env("CODEX_HOME", dir.path().join("home"))
+            .env("CODEX_DESK_STATE", dir.path().join("state"))
+            .env("CODEX_DESK_PORT", port.to_string())
+            .env("CODEX_DESK_CODEX_BIN", dir.path().join("nonexistent"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let child = cmd.spawn().unwrap();
+        let fixture = Self {
+            dir,
+            client,
+            child,
+            base: format!("http://127.0.0.1:{port}"),
+        };
+        fixture.until(|d| d["collector"]["sourceReady"] == true);
+        fixture
+    }
+    fn url(&self, s: &str) -> String {
+        format!("{}{}", self.base, s)
+    }
+    fn state(&self) -> &Path {
+        self.dir.path()
+    }
+    fn log(&self, s: &str) -> std::path::PathBuf {
+        self.dir.path().join("home/sessions").join(s)
+    }
+    fn until(&self, check: impl Fn(&Value) -> bool) -> Value {
+        let t = Instant::now();
+        loop {
+            if let Ok(resp) = self
+                .client
+                .get(self.url("/api/data?days=7&periods=all"))
+                .send()
+                && let Ok(v) = serde_json::from_slice::<Value>(&resp.bytes().unwrap())
+                && check(&v)
+            {
+                return v;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(25),
+                "dashboard did not reach expected state"
+            );
+            thread::sleep(Duration::from_millis(150));
+        }
+    }
+    fn stop(&mut self) {
+        if self.child.try_wait().unwrap().is_some() {
+            return;
+        }
+        if let Ok(raw) = fs::read(self.state().join("state/server.json")) {
+            let v: Value = serde_json::from_slice(&raw).unwrap();
+            fs::write(
+                self.state()
+                    .join("state")
+                    .join(format!("stop-{}", v["instanceId"].as_str().unwrap())),
+                "",
+            )
+            .unwrap();
+            for _ in 0..60 {
+                if self.child.try_wait().unwrap().is_some() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+fn source(id: &str) -> String {
+    let now = chrono::Utc::now() - chrono::Duration::seconds(4);
+    let mut lines = String::new();
+    for (kind, body) in [
+        (
+            "session_meta",
+            json!({"id":"fixture","cwd":"C:/fixture","instructions":"PRIVATE SYSTEM"}),
+        ),
+        (
+            "turn_context",
+            json!({"model":"gpt-6.3-astra","service_tier":"priority","prompt":"PRIVATE PROMPT"}),
+        ),
+        ("event_msg", json!({"type":"task_started"})),
+        (
+            "response_item",
+            json!({"type":"message","role":"assistant","id":id,"content":"PRIVATE ANSWER"}),
+        ),
+        (
+            "token_usage_record",
+            json!({"thread_id":"fixture","response_id":id,"usage":{"input_tokens":1000,"cached_input_tokens":700,"output_tokens":100,"reasoning_output_tokens":40,"cache_write_input_tokens":0,"total_tokens":1100}}),
+        ),
+    ] {
+        lines.push_str(
+            &json!({"type":kind,"timestamp":now.to_rfc3339(),"payload":body}).to_string(),
+        );
+        lines.push('\n');
+    }
+    lines
+}
+#[test]
+fn local_api_enforces_origin_method_and_token_and_serves_the_ui() {
+    let f = Fixture::new();
+    let data = f.until(|_| true);
+    let c = &f.client;
+    assert_eq!(data["otherPeriods"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        c.get(f.url("/api/data"))
+            .header("Origin", "https://example.invalid")
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        c.get(f.url("/api/health"))
+            .header("Host", "example.invalid")
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        c.post(f.url("/api/pause?value=true"))
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        c.get(f.url("/.state/server.json")).send().unwrap().status(),
+        404
+    );
+    assert_eq!(
+        c.get(f.url("/api/sessions?days=9"))
+            .send()
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        c.get(f.url("/api/quota/history?days=7&bucket=..%2Fbad"))
+            .send()
+            .unwrap()
+            .status(),
+        400
+    );
+    let img = c.head(f.url("/assets/cloudsea.png")).send().unwrap();
+    assert_eq!(img.status(), 200);
+    assert_eq!(img.headers()["content-type"], "image/png");
+    assert_eq!(
+        c.get(f.url("/assets/cloudsea.png"))
+            .header("if-none-match", &img.headers()["etag"])
+            .send()
+            .unwrap()
+            .status(),
+        304
+    );
+    let page = c.get(f.url("/")).send().unwrap();
+    assert!(
+        page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("connect-src 'self'")
+    );
+    assert!(page.text().unwrap().contains("id=\"periods\""));
+    let post = |s: &str| {
+        c.post(f.url(s))
+            .header("x-desk-token", data["nonce"].as_str().unwrap())
+            .send()
+            .unwrap()
+    };
+    assert!(post("/api/pause?value=true").status().is_success());
+    f.until(|d| d["collector"]["paused"] == true);
+    assert!(post("/api/pause?value=false").status().is_success());
+    let v: Value =
+        serde_json::from_slice(&post("/api/reset-credits/refresh").bytes().unwrap()).unwrap();
+    assert_eq!(v["resetCredits"]["error"], "client_missing");
+    assert_eq!(post("/api/reset-credits/refresh").status(), 202);
+}
+#[test]
+fn split_lines_archives_and_checkpoints_keep_one_ledger_entry() {
+    let mut f = Fixture::new();
+    let data = source("one");
+    let bytes = data.as_bytes();
+    let p = f.log("raw.jsonl");
+    fs::write(&p, &bytes[..bytes.len() - 5]).unwrap();
+    let v = f.until(|v| v["collector"]["files"] == 1).clone();
+    assert_eq!(v["recent"].as_array().unwrap().len(), 0);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&p)
+        .unwrap()
+        .write_all(&bytes[bytes.len() - 5..])
+        .unwrap();
+    let split = bytes.len() / 2;
+    let compressed = [
+        zstd::encode_all(&bytes[..split], 1).unwrap(),
+        zstd::encode_all(&bytes[split..], 1).unwrap(),
+    ]
+    .concat();
+    fs::write(f.log("archived.jsonl.zst"), &compressed).unwrap();
+    let d = f.until(|v| {
+        v["collector"]["files"] == 2 && v["recent"].as_array().is_some_and(|v| v.len() == 1)
+    });
+    assert_eq!(d["recent"][0]["total"], 1100);
+    assert_eq!(d["recent"][0]["tier"], "priority");
+    for file in fs::read_dir(f.state().join("state/history-source/sessions")).unwrap() {
+        assert!(
+            !fs::read_to_string(file.unwrap().path())
+                .unwrap()
+                .contains("PRIVATE")
+        );
+    }
+    let p = f.log("truncated.jsonl.zst");
+    let archive = zstd::encode_all(source("two").as_bytes(), 1).unwrap();
+    fs::write(&p, &archive[..archive.len() - 4]).unwrap();
+    let v = f.until(|v| v["collector"]["failedFiles"] == 1);
+    assert_eq!(v["collector"]["sourceReady"], false);
+    assert_eq!(v["recent"].as_array().unwrap().len(), 1);
+    fs::write(p, archive).unwrap();
+    f.until(|v| {
+        v["collector"]["sourceReady"] == true && v["recent"].as_array().unwrap().len() == 2
+    });
+    f.stop();
+    let root = std::mem::replace(&mut f.dir, tempfile::tempdir().unwrap());
+    let reopened = Fixture::start(root);
+    let v = reopened.until(|v| v["collector"]["sourceReady"] == true);
+    assert_eq!(v["collector"]["bytesRead"], 0);
+    assert_eq!(v["recent"].as_array().unwrap().len(), 2);
+    let db = Connection::open(reopened.state().join("state/timing.sqlite")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM charges", [], |r| r.get::<_, u64>(0))
+            .unwrap(),
+        2
+    );
+}

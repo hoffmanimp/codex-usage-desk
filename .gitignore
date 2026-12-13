@@ -13,3 +13,8 @@ output/playwright/
 dist/
 artifacts/
 /release-manifest.json
+/THIRD_PARTY_NOTICES.txt
+/target/
+/bin/
+/codex-usage-desk.exe
+/codex-usage-desk

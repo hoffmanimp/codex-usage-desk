@@ -6,14 +6,13 @@
 
 ## 快速开始
 
-需要 **Node.js 24.16 或更高版本**，以及本机 Codex 日志。无需新建 API Key。
+Windows x64 发行包内含 Rust 主程序、界面资源和固定版本的 ccusage。需要本机 Codex 日志，无需安装 Node.js、Rust 或另建 API 密钥。
 
-1. 将项目解压或克隆到一个长期保留的文件夹。
-2. 在该目录运行 `npm ci`。
-3. Windows 用户双击 `setup.cmd`，选择语言和启动方式。
-4. 双击启动快捷方式，或运行 `start.cmd`。
+1. 从 [GitHub Releases](https://github.com/hoffmanimp/codex-usage-desk/releases/latest) 下载文件名以 `windows-x64.zip` 结尾的压缩包。将整个文件夹解压到可写的长期目录。
+2. 双击 `start.cmd` 即可打开 [本地面板](http://127.0.0.1:48765/)。需要桌面快捷方式或随 Codex 启动时，双击 `setup.cmd`。
+3. 使用 `stop.cmd` 正常停止。请保留同目录下的 `bin` 文件夹。
 
-面板地址为 **http://127.0.0.1:48765/**。macOS / Linux 可运行 `npm start`，再自行打开地址；Windows 启动设置不适用于其他系统。
+**从 0.3.x 升级** 时，先用旧版的 `stop.cmd` 停止面板并备份 `.state`。把新版压缩包内层文件夹的内容覆盖到原安装目录，保留原有 `.state` 或 `CODEX_DESK_STATE` 路径。下次启动会读取原有账本、价表和采集进度。沿用原浏览器和地址即可继续使用自选背景。
 
 ## 选择启动方式
 
@@ -94,12 +93,22 @@ Fast 依据日志档位识别，采用对应模型及档位价格。未记录档
 
 ## 开发与打包
 
+从源码运行需要支持 Rust 2024 的稳定工具链、C/C++ 编译器和 Node.js 24.16 或更高版本。Windows 使用 x64 MSVC 工具链。npm 用于取得固定版本的 ccusage、测试前端和制作发行包。源代码中的网页资源在编译时嵌入主程序，改动后需重新编译。
+
 ```text
 npm ci
+cargo run --release --locked
+```
+
+停止服务后可执行以下检查。Windows x64 上的打包命令将 ZIP、SHA-256 校验文件和逐文件清单写入 `dist/`。源码可从对应 Git 标签获取。
+
+```text
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
 npm test
 npm run package
 ```
 
-测试包含计时与用量分离、响应去重、冻结价格、父子代理归并、额度历史、只读重置卡、中英文覆盖以及 Windows 启动配置。发行包在 `dist/` 下，包含源码、锁文件和资源，不包含依赖安装目录或个人数据。Windows 打包使用系统 PowerShell 的 ZIP 支持。
+需要核对早期版本的生成计时时，先关停面板，再执行 `.\codex-usage-desk.exe --repair-timing` 预览。仅显式追加 `--apply` 才会备份旧计时并更新匹配记录的计时字段。用量与已计价费用保持原值。
 
 代码使用 MIT 许可证。背景插画不包含在 MIT 授权内，具体说明见 [资源说明](public/assets/README.md)。

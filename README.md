@@ -6,14 +6,13 @@ A local, read-only dashboard for Codex token usage, response speed, conversation
 
 ## Quick start
 
-Requires **Node.js 24.16 or later** and local Codex logs. No new API key is needed.
+The Windows x64 download includes the Rust application, web interface and a pinned ccusage executable. You need local Codex logs. You can run the package without installing Node.js or Rust or creating an API key.
 
-1. Extract or clone the project into a folder you plan to keep.
-2. Run `npm ci` in that folder.
-3. On Windows, double-click `setup.cmd` and choose a language and launch mode.
-4. Open the start shortcut or run `start.cmd`.
+1. Download the file ending in `windows-x64.zip` from [GitHub Releases](https://github.com/hoffmanimp/codex-usage-desk/releases/latest). Extract the full folder to a writable location.
+2. Double-click `start.cmd` to open the [local dashboard](http://127.0.0.1:48765/). Use `setup.cmd` for optional desktop shortcuts or launch with Codex.
+3. Run `stop.cmd` to shut down gracefully. Keep the `bin` directory alongside the application.
 
-The dashboard is available at **http://127.0.0.1:48765/**. On macOS or Linux, run `npm start` and open that address manually. The Windows launch wizard is Windows-only.
+**Upgrading from 0.3.x** requires stopping the old dashboard with its original `stop.cmd` first. Back up `.state`, then copy the contents of the inner release folder over the old installation. Keep `.state` or your custom `CODEX_DESK_STATE` path to reuse the ledger, price history and checkpoints. Open the same address in the same browser to keep custom backgrounds.
 
 ## Choose a launch mode
 
@@ -94,12 +93,22 @@ The desktop-follow configuration always stays in the installation's `.state/laun
 
 ## Develop and package
 
+Source builds require stable Rust with edition 2024 support, a C/C++ toolchain and Node.js 24.16 or later. Use x64 MSVC on Windows. npm supplies pinned ccusage, UI tests and packaging tools. Rebuild after changing embedded web assets.
+
 ```text
 npm ci
+cargo run --release --locked
+```
+
+Stop the server before running these checks. On Windows x64 the packaging command writes a ZIP, SHA-256 checksum and file manifest to `dist/`. The matching Git tag contains the source.
+
+```text
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
 npm test
 npm run package
 ```
 
-Tests cover usage/timing independence, deduplication, frozen prices, nested agents, quota history, read-only reset-credit requests, locale coverage and Windows launch settings. Release files are written to `dist/` and contain source, the lockfile and assets, without installed dependencies or personal data. Packaging on Windows uses the system PowerShell ZIP support.
+For optional maintenance of early generation timings, stop the app and preview `.\codex-usage-desk.exe --repair-timing`. Add `--apply` to back up old timings and update matching timing fields. Usage and frozen charges remain unchanged.
 
 Code is MIT-licensed. The background illustrations are **not** covered by the MIT license; see [asset provenance](public/assets/README.md).

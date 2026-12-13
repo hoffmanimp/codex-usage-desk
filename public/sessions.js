@@ -184,7 +184,23 @@
   document.addEventListener('desk:context',event=>{
     const next=event.detail;if(!next)return;
     const changed=days!==next.days;days=next.days;paused=next.paused;
-    if(changed){listPage=0;listView=null;list=null;listHtml=null;listAttempted=false;}
+    if (changed) {
+      // A request for the previous range may finish while the table is offscreen.
+      listController?.abort();
+      listSequence++;
+      clearTimeout(searchTimer);
+      listPage = 0;
+      listView = list = listHtml = null;
+      listAttempted = false;
+      $('sessionCaption').textContent = days === 1 ? I18n.t('今天') : I18n.tpl`近 ${days} 天`;
+      $('sessionCaption').removeAttribute('title');
+      $('sessionCount').textContent = $('sessionTableCount').textContent = $('sessionPage').textContent = '—';
+      $('sessionPrev').disabled = $('sessionNext').disabled = true;
+      $('sessionsRefresh').disabled = false;
+      $('sessionsRefresh').textContent = I18n.t('刷新 ↻');
+      $('sessionRows').innerHTML = I18n.t('<tr><td colspan="7" class="empty-cell">正在读取…</td></tr>');
+      message('sessionMessage', '');
+    }
     if(inView&&!document.hidden&&!dialog.open&&(changed||!listAttempted))loadList({renew:changed});else schedule();
   });
   document.addEventListener('visibilitychange',()=>{clearTimeout(timer);timer=null;if(!document.hidden&&inView&&!dialog.open)loadList({renew:listPage===0});});

@@ -1,0 +1,475 @@
+#![forbid(unsafe_code)]
+mod collector;
+mod db;
+mod model;
+mod parser;
+mod pricing;
+mod quota;
+mod repair;
+mod runtime;
+mod sessions;
+#[cfg(test)]
+mod tests;
+
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    extract::{Query, State},
+    http::{HeaderMap, Method, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+};
+use model::{Config, now, overview, text, valid_id};
+use pricing::Prices;
+use runtime::{Credits, History};
+use serde_json::{Value, json};
+use sessions::{Params, Sessions};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, AtomicI64, Ordering},
+    },
+    time::Duration,
+};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio::{net::TcpListener, sync::Semaphore};
+use uuid::Uuid;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+struct App {
+    cfg: Config,
+    nonce: String,
+    instance: String,
+    paused: AtomicBool,
+    closing: AtomicBool,
+    visible: AtomicI64,
+    failed: AtomicBool,
+    snapshot: RwLock<Arc<collector::Snapshot>>,
+    history: Mutex<History>,
+    credits: Mutex<Credits>,
+    prices: Arc<Mutex<Prices>>,
+    sessions: Mutex<Sessions>,
+    permits: Arc<Semaphore>,
+    resources: Mutex<Value>,
+}
+impl App {
+    fn view(&self) -> Arc<collector::Snapshot> {
+        self.snapshot.read().unwrap().clone()
+    }
+    fn data(&self, p: &Params) -> Value {
+        let ts = now();
+        self.visible.store(ts, Ordering::Relaxed);
+        let view = self.view();
+        let days = sessions::period(p).unwrap_or(1);
+        let window = p
+            .get("window")
+            .and_then(|n| n.parse().ok())
+            .filter(|n| matches!(n, 60 | 300 | 900))
+            .unwrap_or(300);
+        let mut stats = view.stats.clone();
+        if !stats.is_object() {
+            stats = json!({"backlog":0,"discovered":false,"sourceReady":false});
+        }
+        stats["paused"] = json!(self.paused.load(Ordering::Relaxed));
+        if self.failed.load(Ordering::Relaxed) {
+            stats["error"] = json!("采集进程已停止，请重启面板。");
+        }
+        let mut data = {
+            let h = self.history.lock().unwrap();
+            let incomplete = (!view.ready && h.snapshot["sourceVersion"] != 3)
+                || stats["failedFiles"].as_u64().unwrap_or_default() > 0
+                || stats["unresolvedParents"].as_u64().unwrap_or_default() > 0;
+            let range = |n| overview(&h.snapshot, &view.costs, n, ts, incomplete, view.pending);
+            let mut out = range(days);
+            if p.get("periods").is_some_and(|s| s == "all") {
+                out["otherPeriods"] = Value::Array(
+                    [1, 7, 30]
+                        .into_iter()
+                        .filter(|&n| n != days)
+                        .map(range)
+                        .collect(),
+                );
+            }
+            out["historyStatus"] = h.status(view.ready, view.last_changed, ts);
+            out
+        };
+        data["now"] = json!(ts);
+        data["nonce"] = json!(self.nonce);
+        data["pricing"] = self.prices.lock().unwrap().status();
+        data["resetCredits"] = self.credits.lock().unwrap().status();
+        data["live"] = model::speed(&view.live, ts, window);
+        data["recent"] = json!(view.recent);
+        data["quota"] = view.quota["buckets"][0].clone();
+        data["quotaStatus"] = if view.quota.is_null() {
+            json!({"buckets":[]})
+        } else {
+            view.quota.clone()
+        };
+        data["collector"] = stats;
+        data["resources"] = self.resources.lock().unwrap().clone();
+        data
+    }
+}
+
+fn failure(code: &str) -> Response {
+    let (status, code) = match code {
+        "invalid_query" => (400, code),
+        "not_found" => (404, code),
+        "expired" => (409, code),
+        "busy" => (429, code),
+        "forbidden" => (403, code),
+        "method_not_allowed" => (405, code),
+        "query_budget" | "detail_too_large" => (503, code),
+        _ => (503, "unavailable"),
+    };
+    (
+        StatusCode::from_u16(status).unwrap(),
+        Json(json!({"error":code})),
+    )
+        .into_response()
+}
+
+async fn query(app: Arc<App>, path: &str, p: Params) -> Response {
+    let Ok(permit) = app.permits.clone().try_acquire_owned() else {
+        return failure("busy");
+    };
+    app.visible.store(now(), Ordering::Relaxed);
+    let quota_query = path == "/api/quota/history";
+    let detail = path == "/api/sessions/detail";
+    let job = tokio::task::spawn_blocking(move || -> Result<Value> {
+        let _permit = permit;
+        let snapshot = app.view();
+        if quota_query {
+            let bucket = p.get("bucket").map_or("codex", String::as_str);
+            let days = if p.contains_key("days") {
+                sessions::period(&p)?
+            } else {
+                7
+            };
+            ensure!(valid_id(bucket, 120), "invalid_query");
+            ensure!(snapshot.quota["error"].is_null(), "unavailable");
+            return quota::history(&db::readonly(&app.cfg.db())?, &snapshot.quota, bucket, days);
+        }
+        let versions = app.prices.lock().unwrap().versions.clone();
+        let mut v = app.sessions.lock().unwrap().query(
+            &app.cfg,
+            &p,
+            detail,
+            &snapshot.agents,
+            &snapshot.limits,
+            &versions,
+        )?;
+        let c = &snapshot.stats;
+        v["source"] = json!({"indexedResponsesOnly":true,"preparing":c["discovered"]!=true,"backlog":c["backlog"],
+            "failedFiles":c["failedFiles"],"unresolvedParents":c["unresolvedParents"]});
+        Ok(v)
+    });
+    match tokio::time::timeout(Duration::from_secs(10), job).await {
+        Ok(Ok(Ok(value))) => Json(value).into_response(),
+        Ok(Ok(Err(e))) => failure(&e.to_string()),
+        Err(_) => failure("query_budget"),
+        _ => failure("unavailable"),
+    }
+}
+
+async fn dispatch(
+    app: Arc<App>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    p: Params,
+) -> Response {
+    let port = app.cfg.port;
+    let local = |h: &str| h == format!("127.0.0.1:{port}") || h == format!("localhost:{port}");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let origin = headers
+        .get(header::ORIGIN)
+        .map(|v| v.to_str().unwrap_or(""));
+    if !local(host) || origin.is_some_and(|s| !s.strip_prefix("http://").is_some_and(local)) {
+        return failure("forbidden");
+    }
+    let path = uri.path();
+    if method == Method::POST {
+        if headers.get("x-desk-token").and_then(|v| v.to_str().ok()) != Some(&app.nonce) {
+            return failure("forbidden");
+        }
+        return match path {
+            "/api/refresh" => (
+                StatusCode::ACCEPTED,
+                Json(json!({"started":History::schedule(&app,true)})),
+            )
+                .into_response(),
+            "/api/pause" => {
+                let pause = p.get("value").is_some_and(|v| v == "true");
+                app.paused.store(pause, Ordering::Relaxed);
+                Json(json!({"paused":pause})).into_response()
+            }
+            "/api/pricing/check" => (
+                StatusCode::ACCEPTED,
+                Json(json!({"started":Prices::start(&app.prices,&app.cfg.state,true)})),
+            )
+                .into_response(),
+            "/api/reset-credits/refresh" => {
+                let job = Credits::start(app.clone());
+                let started = job.is_some();
+                if let Some(job) = job {
+                    let _ = job.await;
+                }
+                let status = if started {
+                    StatusCode::OK
+                } else {
+                    StatusCode::ACCEPTED
+                };
+                (status,Json(json!({"started":started,"resetCredits":app.credits.lock().unwrap().status()}))).into_response()
+            }
+            _ => failure("not_found"),
+        };
+    }
+    if method != Method::GET && method != Method::HEAD {
+        return failure("method_not_allowed");
+    }
+    match path{
+        "/api/health"=>Json(json!({"app":"codex-usage-desk","ok":!app.failed.load(Ordering::Relaxed),"version":VERSION,
+            "pid":std::process::id(),"instanceId":app.instance})).into_response(),
+        "/api/data"=>Json(app.data(&p)).into_response(),
+        "/api/pricing/version"=>{
+            let Some(id)=p.get("id")else{return failure("not_found")};
+            let prices=app.prices.lock().unwrap();
+            if let Some(version)=prices.versions.iter().find(|v|text(&v["id"])==id){Json(version.as_ref()).into_response()}else{failure("not_found")}
+        }
+        "/api/sessions"|"/api/sessions/detail"|"/api/quota/history"=>query(app,path,p).await,
+        "/api/refresh"|"/api/pricing/check"|"/api/reset-credits/refresh"|"/api/pause"=>failure("forbidden"),
+        _=>asset(path,&headers,method==Method::HEAD),
+    }
+}
+
+fn asset(path: &str, headers: &HeaderMap, head: bool) -> Response {
+    macro_rules! files{
+        ($($name:literal),*)=>{match path{
+            "/"=>include_bytes!("../public/index.html").as_slice(),
+            "/readme"=>include_bytes!("../README.md").as_slice(),
+            "/readme.zh"=>include_bytes!("../README.zh-CN.md").as_slice(),
+            $(concat!("/",$name)=>include_bytes!(concat!("../public/",$name)).as_slice(),)*
+            _=>return failure("not_found")
+        }};
+    }
+    let data = files!(
+        "app.js",
+        "styles.css",
+        "icon.svg",
+        "logo.svg",
+        "i18n.js",
+        "locales/en.js",
+        "appearance.js",
+        "appearance.css",
+        "navigation.js",
+        "requests.js",
+        "sessions.js",
+        "sessions.css",
+        "quota.js",
+        "quota.css",
+        "reset-credits.js",
+        "meaning.js",
+        "clarity.css",
+        "assets/moonlit.png",
+        "assets/cloudsea.png"
+    );
+    let mime = match path.rsplit('.').next() {
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("png") => "image/png",
+        Some("svg") => "image/svg+xml",
+        _ if path == "/" => "text/html; charset=utf-8",
+        _ => "text/plain; charset=utf-8",
+    };
+    let mut reply = Response::builder().header(header::CONTENT_TYPE, mime);
+    if mime == "image/png" {
+        let tag = format!("\"{VERSION}-{}\"", data.len());
+        reply = reply
+            .header(header::CACHE_CONTROL, "private, max-age=86400")
+            .header(header::ETAG, &tag);
+        if headers
+            .get(header::IF_NONE_MATCH)
+            .is_some_and(|v| v == tag.as_str())
+        {
+            return reply.status(304).body(Body::empty()).unwrap();
+        }
+    } else {
+        reply = reply.header(header::CACHE_CONTROL, "no-cache");
+    }
+    reply
+        .header(header::CONTENT_LENGTH, data.len())
+        .body(if head {
+            Body::empty()
+        } else {
+            Body::from(Bytes::from_static(data))
+        })
+        .unwrap()
+}
+async fn route(
+    State(app): State<Arc<App>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    Query(p): Query<Params>,
+) -> Response {
+    let mut response = dispatch(app, method, uri, headers, p).await;
+    let h = response.headers_mut();
+    if !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    }
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    h.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    response
+}
+fn configured_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+fn config() -> Result<Config> {
+    let exe = env::current_exe()?;
+    let mut root = exe
+        .parent()
+        .context("executable has no directory")?
+        .to_owned();
+    if let Some(parent) = root
+        .parent()
+        .filter(|p| p.ends_with("target"))
+        .and_then(Path::parent)
+        && parent.join("Cargo.toml").is_file()
+    {
+        root = parent.to_owned();
+    }
+    let state = configured_path("CODEX_DESK_STATE").unwrap_or_else(|| root.join(".state"));
+    let home = configured_path("CODEX_HOME")
+        .or_else(|| env::home_dir().map(|d| d.join(".codex")))
+        .context("no Codex home")?;
+    let port = env::var("CODEX_DESK_PORT")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .as_deref()
+        .unwrap_or("48765")
+        .parse()?;
+    ensure!(port != 0, "invalid port");
+    Ok(Config {
+        root,
+        state,
+        home,
+        port,
+    })
+}
+async fn background(app: Arc<App>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut system = System::new();
+    let pid = sysinfo::Pid::from_u32(std::process::id());
+    loop {
+        tick.tick().await;
+        if app.closing.load(Ordering::Relaxed) {
+            return;
+        }
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing().with_cpu().with_memory(),
+        );
+        if let Some(p) = system.process(pid) {
+            *app.resources.lock().unwrap() =
+                json!({"cpu":p.cpu_usage(),"memoryMb":p.memory() as f64/1048576.0});
+        }
+        History::schedule(&app, false);
+        Prices::start(&app.prices, &app.cfg.state, false);
+    }
+}
+async fn stop(app: Arc<App>) {
+    let signal = app.cfg.state.join(format!("stop-{}", app.instance));
+    tokio::select! {
+        _=tokio::signal::ctrl_c()=>{},
+        _=async{while !signal.exists(){tokio::time::sleep(Duration::from_millis(300)).await;}}=>{let _=fs::remove_file(signal);}
+    }
+    app.closing.store(true, Ordering::Relaxed);
+}
+#[tokio::main(flavor = "multi_thread", worker_threads = 3)]
+async fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("Codex Usage Desk {VERSION}");
+        return Ok(());
+    }
+    let repair = args == ["--repair-timing"] || args == ["--repair-timing", "--apply"];
+    ensure!(
+        args.is_empty() || repair,
+        "usage: codex-usage-desk [--version | --repair-timing [--apply]]"
+    );
+    let cfg = config()?;
+    fs::create_dir_all(&cfg.state)?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(cfg.state.join("desk.lock"))?;
+    fs2::FileExt::try_lock_exclusive(&lock)
+        .context("another dashboard is using this state directory")?;
+    if repair {
+        println!("{}", repair::run(&cfg, args.len() == 2)?);
+        return Ok(());
+    }
+    let listener = TcpListener::bind(("127.0.0.1", cfg.port))
+        .await
+        .context("dashboard port is already in use")?;
+    let app = Arc::new(App {
+        instance: Uuid::new_v4().to_string(),
+        nonce: Uuid::new_v4().simple().to_string(),
+        history: Mutex::new(History::load(&cfg.state)),
+        credits: Mutex::new(Credits::load(&cfg.state)),
+        prices: Arc::new(Mutex::new(Prices::load(&cfg.state))),
+        sessions: Mutex::new(Sessions::default()),
+        paused: AtomicBool::new(false),
+        closing: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+        visible: AtomicI64::new(0),
+        snapshot: RwLock::new(Arc::new(collector::Snapshot::default())),
+        permits: Arc::new(Semaphore::new(4)),
+        resources: Mutex::new(json!({"cpu":0,"memoryMb":0})),
+        cfg,
+    });
+    let executable = env::current_exe()?;
+    model::save_json(
+        &app.cfg.state.join("server.json"),
+        &json!({"pid":std::process::id(),"port":app.cfg.port,"executable":executable,
+        "script":executable,"instanceId":app.instance,"version":VERSION}),
+    )?;
+    let worker = app.clone();
+    let handle = std::thread::Builder::new()
+        .name("usage-collector".into())
+        .spawn(move || {
+            if !matches!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| collector::run(&worker))),
+                Ok(Ok(()))
+            ) {
+                worker.failed.store(true, Ordering::Relaxed);
+                eprintln!("Usage collector stopped. Check the dashboard state directory.");
+            }
+        })?;
+    tokio::spawn(background(app.clone()));
+    println!(
+        "Codex Usage Desk {VERSION} http://127.0.0.1:{}/",
+        app.cfg.port
+    );
+    let router = Router::new().fallback(route).with_state(app.clone());
+    let result = axum::serve(listener, router)
+        .with_graceful_shutdown(stop(app.clone()))
+        .await;
+    app.closing.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+    result?;
+    Ok(())
+}

@@ -32,11 +32,9 @@ $deskWatchArgs = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolic
 $deskStartupLink = Join-Path $StartupFolder ('Codex Usage Desk - Follow Codex ' + (Get-DeskInstallId $deskRoot) + '.lnk')
 $deskConfigPath = Join-Path $deskRoot '.state\launch.json'
 if ($Mode -ne 'manual') {
-    $deskNode = Get-Command node.exe -ErrorAction SilentlyContinue
-    if (-not $deskNode) { throw (Say '请先安装 Node.js 24.16 或更高版本。' 'Install Node.js 24.16 or later first.') }
-    $deskNodeVersion = & $deskNode.Source -p 'process.versions.node'
-    if ([version]$deskNodeVersion -lt [version]'24.16.0') { throw (Say '需要 Node.js 24.16 或更高版本。' 'Node.js 24.16 or later is required.') }
-    if (-not (Test-Path -LiteralPath (Join-Path $deskRoot 'node_modules\ccusage'))) { throw (Say '请先在项目目录运行 npm ci 安装依赖。' 'Run npm ci in the project directory first.') }
+    if (-not (Get-DeskProgram $deskRoot) -or -not (Test-DeskHelper $deskRoot)) {
+        throw (Say '请完整解压 Windows 发行包。使用源码时请先运行 npm ci 和 cargo build --release --locked。' 'Extract the full Windows package. For source builds, run npm ci and cargo build --release --locked first.')
+    }
 }
 $deskShortcutSpecs = @()
 if ($Mode -eq 'shortcuts') {

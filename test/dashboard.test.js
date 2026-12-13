@@ -1,7 +1,6 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { shouldRefreshHistory } = require('../lib/history');
 const { select, matchesModel, csvCell, csv, agentLabel } = require('../public/requests');
 
 test('model searches accept shorthand without changing the original ID or the exact model filter', () => {
@@ -16,29 +15,6 @@ test('model searches accept shorthand without changing the original ID or the ex
   assert.equal(matchesModel(model, '___'), false);
   assert.equal(matchesModel(model, ''), true);
   assert.deepEqual(select(rows, { model: 'gpt-6.2-astra', query: '63a' }), []);
-});
-
-test('history refresh remains due during continuous output, waits for published data, and respects visibility/pause/cooldown', () => {
-  const now = Date.parse('2026-10-23T06:00:00Z');
-  const context = { now, lastVisible:now-1000, lastChanged:now-10,
-    status:{capturedAt:now-1200000,sourceCapturedAt:now-1201000,nextAutoAfter:now-300000,running:false},
-    collector:{sourceReady:true,paused:false} };
-  assert.equal(shouldRefreshHistory(context),true);
-  assert.equal(shouldRefreshHistory({...context,lastVisible:now-46000}),false);
-  assert.equal(shouldRefreshHistory({...context,collector:{sourceReady:true,paused:true}}),false);
-  assert.equal(shouldRefreshHistory({...context,collector:{sourceReady:false,paused:false}}),false);
-  assert.equal(shouldRefreshHistory({...context,status:{...context.status,running:true}}),false);
-  assert.equal(shouldRefreshHistory({...context,status:{...context.status,nextAutoAfter:now+1}}),false);
-  assert.equal(shouldRefreshHistory({...context,lastChanged:now-1300000}),false);
-});
-
-test('history refresh includes events received during the previous scan and rolls over a quiet day', () => {
-  const now = Date.parse('2026-10-23T06:00:00Z');
-  const context = { now,lastVisible:now,lastChanged:now-1200500,
-    status:{capturedAt:now-1200000,sourceCapturedAt:now-1201000,nextAutoAfter:now-300000,running:false},
-    collector:{sourceReady:true,paused:false} };
-  assert.equal(shouldRefreshHistory(context),true);
-  assert.equal(shouldRefreshHistory({...context,lastChanged:now-172800000,status:{...context.status,capturedAt:now-86400000}}),true);
 });
 
 test('request search combines metadata filters and ranking keeps missing prices/timings last without mutating a frozen view', () => {

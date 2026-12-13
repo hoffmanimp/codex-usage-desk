@@ -3,16 +3,25 @@
 
 const $ = id => document.getElementById(id);
 let data = null, days = 1, windowSeconds = 300, chartMode = 'tokens', page = 0, timer, sequence = 0;
-function storedChoice(key, values, fallback) { const value=localStorage.getItem(key); return values.includes(value)?value:fallback; }
+let overviews = new Map();
+let pendingPoll;
+function storedChoice(key, values, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return values.includes(value) ? value : fallback;
+  } catch { return fallback; }
+}
+function saveChoice(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* Keep controls usable without persistent storage. */ }
+}
 days=Number(storedChoice('desk.days',['1','7','30'],'1'));
 windowSeconds=Number(storedChoice('desk.window',['60','300','900'],'300'));
 chartMode=storedChoice('desk.chart',['tokens','cost'],'tokens');
 $('requestSort').value=storedChoice('desk.requestSort',['newest','oldest','cost','duration','output'],'newest');
 let frozenRows=null, frozenAt=null, renderedRequestRows=null, modelOptionsKey=null;
-let interval = Number(localStorage.getItem('desk.refresh')) || 5000;
-if (![5000,10000,30000].includes(interval)) interval = 5000;
+let interval = Number(storedChoice('desk.refresh', ['5000', '10000', '30000'], '5000'));
 $('refreshInterval').value = String(interval);
-document.documentElement.dataset.theme = localStorage.getItem('desk.theme') === 'light' ? 'light' : 'dark';
+document.documentElement.dataset.theme = storedChoice('desk.theme', ['dark', 'light'], 'dark');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const numberFormatter = new Intl.NumberFormat('en-US');
 const timeFormatter = new Intl.DateTimeFormat(I18n.locale,{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
@@ -38,11 +47,22 @@ function toast(message) { $('toast').textContent=message;$('toast').hidden=false
 async function poll() {
   clearTimeout(timer); if (document.hidden) return;
   const current=++sequence;
+  pendingPoll?.abort();
+  pendingPoll = new AbortController();
   try {
-    const response=await fetch(`/api/data?days=${days}&window=${windowSeconds}`,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response = await fetch(`/api/data?days=${days}&window=${windowSeconds}&periods=all`, {
+      cache: 'no-store', signal: AbortSignal.any([pendingPoll.signal, AbortSignal.timeout(10000)]),
+    });
     if(!response.ok) throw new Error('connection');
     const next=await response.json();if(current!==sequence)return;
-    const firstRender=!data;data=next;render();
+    const firstRender = !data;
+    const primary = { history: next.history, versionedCost: next.versionedCost };
+    const ranges = new Map([primary, ...(next.otherPeriods || [])].map(view => [view.history.days, view]));
+    const selectedRange = ranges.get(days);
+    if (!selectedRange) return;
+    overviews = ranges;
+    data = { ...next, ...selectedRange };
+    render();
     if(firstRender)document.dispatchEvent(new Event('desk:ready'));
   } catch {
     if(current!==sequence)return;
@@ -84,6 +104,17 @@ function render() {
   if(h.incomplete)warnings.push(I18n.t('历史账本仍有待回填记录，当前显示上次快照；实时响应持续采集。'));
   if(c.oversized||c.malformed)warnings.push(I18n.tpl`采集发现 ${c.oversized||0} 条超大行、${c.malformed||0} 条不可解析记录，计时覆盖可能不完整。`);
   $('notice').hidden=!warnings.some(Boolean);$('notice').textContent=warnings.filter(Boolean).join(' ');
+  renderOverview();
+  renderPricing();
+  $('generationTps').textContent=decimal(l.generation);$('effectiveTps').textContent=decimal(l.effective);
+  $('throughput').textContent=decimal(l.throughput);
+  $('responseCount').textContent=I18n.tpl`${num(l.count)} 次`;$('timedCount').textContent=I18n.tpl`${l.streamCount} / ${l.count} 次`;
+  $('medianTps').textContent=l.median==null?'—':I18n.tpl`${decimal(l.median)} Token/秒`;
+  drawSpeed();renderQuota();renderResetCredits();renderTable();
+}
+
+function renderOverview() {
+  const {history:h,collector:c}=data;
   metric('totalTokens',h.available?compact(h.total.tokens):'—',h.available?num(h.total.tokens):'');
   metric('cacheRate',h.available?percent(h.total.cacheRate):'—');
   metric('outputTokens',h.available?compact(h.total.output):'—',num(h.total.output));
@@ -93,16 +124,11 @@ function render() {
   $('legacyCostReference').textContent=offlineCostReference(h);
   $('costCoverageBadge').textContent=vc?.assumed?I18n.t('含档位假设'):vc?.unpriced?I18n.t('部分计价'):'USD';
   $('costCoverageBadge').title=vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('API 等价估算，非实际账单');
-  renderPricing();
   $('cacheMeta').textContent=h.available?I18n.tpl`缓存读取 ${compact(h.total.cached)}`:'—';
   $('freshInput').textContent=h.available?I18n.tpl`未缓存输入 ${compact(h.total.input)}${h.total.written?I18n.tpl` · 写入 ${compact(h.total.written)}`:''}`:I18n.t('等待快照');
   $('reasoningMeta').textContent=h.available?I18n.tpl`其中推理 ${compact(h.total.reasoning)} · ${percent(h.total.output?h.total.reasoning/h.total.output:0)}`:I18n.t('等待快照');
   $('cachedTrack').style.width=`${h.total.tokens?100*h.total.cached/h.total.tokens:0}%`;
-  $('generationTps').textContent=decimal(l.generation);$('effectiveTps').textContent=decimal(l.effective);
-  $('throughput').textContent=decimal(l.throughput);
-  $('responseCount').textContent=I18n.tpl`${num(l.count)} 次`;$('timedCount').textContent=I18n.tpl`${l.streamCount} / ${l.count} 次`;
-  $('medianTps').textContent=l.median==null?'—':I18n.tpl`${decimal(l.median)} Token/秒`;
-  drawSpeed();drawHistory();renderModels();renderQuota();renderResetCredits();renderTable();
+  drawHistory();renderModels();
   document.dispatchEvent(new CustomEvent('desk:context',{detail:{days:h.days,paused:c.paused}}));
 }
 
@@ -237,10 +263,23 @@ function renderTable(){
   $('exportBtn').disabled=!rows.length;
 }
 async function action(endpoint){if(!data)return;try{const r=await fetch(endpoint,{method:'POST',headers:{'X-Desk-Token':data.nonce}});if(!r.ok)throw new Error();await poll();}catch{toast(I18n.t('操作未完成，请稍后重试。'));}}
-$('themeBtn').addEventListener('click',()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=theme;localStorage.setItem('desk.theme',theme);});
-$('periods').addEventListener('click',e=>{const b=e.target.closest('[data-days]');if(!b)return;days=Number(b.dataset.days);localStorage.setItem('desk.days',String(days));selected('periods','days',days);poll();});
-$('windows').addEventListener('click',e=>{const b=e.target.closest('[data-window]');if(!b)return;windowSeconds=Number(b.dataset.window);localStorage.setItem('desk.window',String(windowSeconds));selected('windows','window',windowSeconds);poll();});
-$('chartModes').addEventListener('click',e=>{const b=e.target.closest('[data-chart]');if(!b)return;chartMode=b.dataset.chart;localStorage.setItem('desk.chart',chartMode);selected('chartModes','chart',chartMode);if(data)drawHistory();});
+$('themeBtn').addEventListener('click',()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=theme;saveChoice('desk.theme',theme);});
+$('periods').addEventListener('click', event => {
+  const button = event.target.closest('[data-days]');
+  if (!button) return;
+  days = Number(button.dataset.days);
+  selected('periods', 'days', days);
+  saveChoice('desk.days', String(days));
+  const view = overviews.get(days);
+  if (!view) {
+    poll();
+    return;
+  }
+  data = { ...data, ...view };
+  renderOverview();
+});
+$('windows').addEventListener('click',e=>{const b=e.target.closest('[data-window]');if(!b)return;windowSeconds=Number(b.dataset.window);saveChoice('desk.window',String(windowSeconds));selected('windows','window',windowSeconds);poll();});
+$('chartModes').addEventListener('click',e=>{const b=e.target.closest('[data-chart]');if(!b)return;chartMode=b.dataset.chart;saveChoice('desk.chart',chartMode);selected('chartModes','chart',chartMode);if(data)drawHistory();});
 $('refreshBtn').addEventListener('click',()=>action('/api/refresh'));
 $('priceCheckBtn').addEventListener('click',()=>action('/api/pricing/check'));
 $('priceHistoryBtn').addEventListener('click',()=>{
@@ -257,11 +296,11 @@ $('pauseCompact').addEventListener('click',()=>{if(data)action(`/api/pause?value
 $('modelFilter').addEventListener('change',()=>{page=0;renderTable();});
 $('requestAgentFilter').addEventListener('change',()=>{page=0;renderTable();});
 $('requestSearch').addEventListener('input',()=>{page=0;renderTable();});
-$('requestSort').addEventListener('change',()=>{localStorage.setItem('desk.requestSort',$('requestSort').value);page=0;renderTable();});
+$('requestSort').addEventListener('change',()=>{saveChoice('desk.requestSort',$('requestSort').value);page=0;renderTable();});
 $('clearRequestFilters').addEventListener('click',()=>{$('requestSearch').value='';$('modelFilter').value='';$('requestAgentFilter').value='all';page=0;renderTable();});
 $('freezeRequestsBtn').addEventListener('click',()=>{freezeRequests(!frozenRows);renderTable();});
 $('prevPage').addEventListener('click',()=>{page--;renderTable();});$('nextPage').addEventListener('click',()=>{if(!frozenRows)freezeRequests(true);page++;renderTable();});
-$('refreshInterval').addEventListener('change',()=>{interval=Number($('refreshInterval').value);localStorage.setItem('desk.refresh',interval);poll();});
+$('refreshInterval').addEventListener('change',()=>{interval=Number($('refreshInterval').value);saveChoice('desk.refresh',interval);poll();});
 $('exportBtn').addEventListener('click',()=>{
   const rows=filteredRows();if(!rows.length)return toast(I18n.t('还没有可导出的响应。'));
   const blob=new Blob([DeskRequests.csv(rows)],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='codex-response-metrics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(I18n.tpl`已导出 ${rows.length} 条筛选记录`);

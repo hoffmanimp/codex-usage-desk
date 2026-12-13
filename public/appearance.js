@@ -55,6 +55,64 @@ document.addEventListener('DOMContentLoaded', () => {
   const reset = document.getElementById('appearanceReset');
   const status = document.getElementById('imageStatus');
   let busy = true;
+  const images = new Map();
+  const loadFailure = I18n.t('背景未能载入，请重新选择图片或重试。');
+  let displayedUrl = null;
+  let selection = 0;
+
+  function cssImage(property) {
+    const value = getComputedStyle(root).getPropertyValue(property).trim();
+    return value.match(/^url\(["']?([^"']+)["']?\)$/)?.[1] || null;
+  }
+
+  function loadImage(url) {
+    if (!images.has(url)) {
+      const image = new Image();
+      image.src = url;
+      const ready = image.decode().then(() => image).catch(error => {
+        images.delete(url);
+        throw error;
+      });
+      images.set(url, ready);
+    }
+    return images.get(url);
+  }
+
+  function releaseImage(url) {
+    if (!url || !url.startsWith('blob:') || url === displayedUrl || [...urls.values()].includes(url)) return;
+    images.delete(url);
+    URL.revokeObjectURL(url);
+  }
+
+  // CSS chooses the requested slot. Keep painting the previous, decoded image
+  // while the next one loads. A late load must never override a newer choice.
+  async function syncScene() {
+    const current = ++selection;
+    const url = cssImage('--scene-image');
+    if (status.textContent === loadFailure) status.textContent = '';
+    if (url === displayedUrl) return;
+    if (url) {
+      try {
+        await loadImage(url);
+      } catch {
+        if (current !== selection) return;
+        try {
+          await loadImage(url);
+        } catch {
+          if (current === selection) status.textContent = loadFailure;
+          return;
+        }
+      }
+    }
+    if (current !== selection) return;
+    const previous = displayedUrl;
+    displayedUrl = url;
+    root.style.setProperty('--display-image', url ? 'url("' + url + '")' : 'none');
+    releaseImage(previous);
+  }
+
+  new MutationObserver(syncScene).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-scene'] });
+  syncScene();
 
   async function imageTransaction(mode, action) {
     const db = await new Promise((resolve, reject) => {
@@ -88,7 +146,8 @@ document.addEventListener('DOMContentLoaded', () => {
       urls.delete(slot);
       for (const suffix of ['-image', '-align', '-focus']) root.style.removeProperty(prefix + suffix);
     }
-    if (old) URL.revokeObjectURL(old);
+    syncScene();
+    releaseImage(old);
   }
 
   function setBusy(value) {
@@ -173,5 +232,12 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     })
     .catch(() => { status.textContent = I18n.t('此浏览器无法读取已保存的背景。'); })
-    .finally(() => setBusy(false));
+    .finally(() => {
+      setBusy(false);
+      if (root.dataset.scene === 'none') return;
+      for (const slot of slots) {
+        const url = cssImage('--' + slot + '-image');
+        if (url) loadImage(url).catch(() => {});
+      }
+    });
 });

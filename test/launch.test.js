@@ -5,7 +5,8 @@ const windows=process.platform==='win32';const quote=s=>"'"+s.replace(/'/g,"''")
 function fixture(){
   const parent=fs.mkdtempSync(path.join(os.tmpdir(),'desk-launch-')),root=path.join(parent,'Usage Desk 中文 & space');fs.mkdirSync(root,{recursive:true});
   for(const file of ['setup.ps1','watch-codex.ps1','scripts/windows-launch.ps1','start.cmd','stop.cmd','public/logo-start-black.ico','public/logo-stop-red.ico']){const to=path.join(root,file);fs.mkdirSync(path.dirname(to),{recursive:true});fs.copyFileSync(path.resolve(__dirname,'..',file),to);}
-  fs.mkdirSync(path.join(root,'node_modules/ccusage'),{recursive:true});
+  fs.mkdirSync(path.join(root,'bin'));
+  for (const file of ['codex-usage-desk.exe','bin/ccusage.exe']) fs.writeFileSync(path.join(root,file),'');
   return {parent,root,desktop:path.join(parent,'desktop'),startup:path.join(parent,'startup'),close(){const real=fs.realpathSync(parent);assert.equal(path.dirname(real).toLowerCase(),fs.realpathSync(os.tmpdir()).toLowerCase());assert.ok(path.basename(real).startsWith('desk-launch-'));fs.rmSync(real,{recursive:true,force:true});}};
 }
 function ps(args){if(args[0]==='-Command')args=['-Command','[Console]::OutputEncoding = New-Object Text.UTF8Encoding($false); '+args[1]];return spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass',...args],{encoding:'utf8',windowsHide:true,timeout:20000,env:{...process.env,CODEX_DESK_STATE:''}});}

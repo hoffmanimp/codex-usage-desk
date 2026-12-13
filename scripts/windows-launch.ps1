@@ -53,3 +53,27 @@ function Save-DeskLaunchConfig {
     [IO.File]::WriteAllText("$Path.tmp", $deskJson, (New-Object Text.UTF8Encoding($false)))
     Move-Item -LiteralPath "$Path.tmp" -Destination $Path -Force
 }
+
+function Get-DeskProgram {
+    param([string]$Root)
+    $deskExe = Join-Path $Root 'codex-usage-desk.exe'
+    if (-not (Test-Path -LiteralPath $deskExe -PathType Leaf)) {
+        $deskExe = Join-Path $Root 'target\release\codex-usage-desk.exe'
+    }
+    if (Test-Path -LiteralPath $deskExe -PathType Leaf) { return [IO.Path]::GetFullPath($deskExe) }
+}
+
+function Test-DeskHelper {
+    param([string]$Root)
+    return ((Test-Path -LiteralPath (Join-Path $Root 'bin\ccusage.exe') -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $Root 'node_modules\@ccusage\ccusage-win32-x64\bin\ccusage.exe') -PathType Leaf))
+}
+
+function Test-DeskInstance {
+    param($Record, $Health, [string]$Program)
+    if (-not $Program -or -not $Record -or -not $Health) { return $false }
+    if ($Record.pid -notmatch '^[1-9]\d{0,9}$' -or $Record.instanceId -notmatch '^[a-f0-9-]{36}$') { return $false }
+    if ($Health.app -ne 'codex-usage-desk' -or $Record.pid -ne $Health.pid -or $Record.instanceId -ne $Health.instanceId) { return $false }
+    $deskProcess = Get-Process -Id ([int]$Record.pid) -ErrorAction SilentlyContinue
+    return ($null -ne $deskProcess -and $deskProcess.Path -eq $Program -and ($Record.executable -replace '^\\\\\?\\', '') -eq $Program)
+}

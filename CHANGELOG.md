@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-13
+
+- Moved the local HTTP server, log collector, response index, costs, quota history and session queries to Rust. Existing 0.3.x databases and price versions remain usable.
+- Added a Windows x64 package with the web UI embedded in the executable and the offline ccusage helper included. The launchers verify the running instance before signaling shutdown.
+- Fixed switching between today, 7 days and 30 days while data requests are pending. Kept the previous background visible until the next image is ready.
+- Added tests for partial JSONL lines, truncated archives, restarts, price continuity, timing outliers and local request validation.
+
 ## 0.3.3 — 2026-12-12
 
 - Filtered timing outliers by model and service tier in speed charts, averages, session details and CSV exports. Generation and end-to-end timings are checked independently.
