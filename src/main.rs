@@ -96,6 +96,7 @@ impl App {
             out
         };
         data["now"] = json!(ts);
+        data["hourly"] = view.hourly.clone();
         data["nonce"] = json!(self.nonce);
         data["pricing"] = self.prices.lock().unwrap().status();
         data["resetCredits"] = self.credits.lock().unwrap().status();
@@ -260,6 +261,7 @@ fn asset(path: &str, headers: &HeaderMap, head: bool) -> Response {
     }
     let data = files!(
         "app.js",
+        "series.js",
         "styles.css",
         "icon.svg",
         "logo.svg",

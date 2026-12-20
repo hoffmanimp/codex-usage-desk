@@ -5,10 +5,12 @@
   const root=document.documentElement;
   const read=(key,fallback)=>{try{return localStorage.getItem(key)??fallback;}catch{return fallback;}};
   const write=(key,value)=>{try{localStorage.setItem(key,value);}catch{}};
+  // Set the saved palette before the header can paint.
+  root.dataset.theme = read('desk.theme', 'dark') === 'light' ? 'light' : 'dark';
   const scenes=new Set(['auto','moonlit','cloudsea','none']);
   const fonts=new Set(['editorial','clean']);
   let scene=read('desk.scene','auto');if(!scenes.has(scene))scene='auto';
-  let font=read('desk.font','editorial');if(!fonts.has(font))font='editorial';
+  let font=read('desk.font','clean');if(!fonts.has(font))font='clean';
   let strength=Number(read('desk.sceneStrength','80'));if(!Number.isFinite(strength))strength=80;
   strength=Math.max(0,Math.min(100,strength));
   root.dataset.scene=scene;root.dataset.font=font;
@@ -37,9 +39,9 @@
       strength=Number(slider.value);root.style.setProperty('--scene-strength',String(strength/100));
       write('desk.sceneStrength',String(strength));value.textContent=`${strength}%`;
     });
-    select.addEventListener('change',()=>{font=fonts.has(select.value)?select.value:'editorial';root.dataset.font=font;write('desk.font',font);});
+    select.addEventListener('change',()=>{font=fonts.has(select.value)?select.value:'clean';root.dataset.font=font;write('desk.font',font);});
     document.getElementById('appearanceReset').addEventListener('click',()=>{
-      scene='auto';font='editorial';strength=80;root.dataset.scene=scene;root.dataset.font=font;
+      scene='auto';font='clean';strength=80;root.dataset.scene=scene;root.dataset.font=font;
       root.style.setProperty('--scene-strength','.8');write('desk.scene',scene);write('desk.font',font);write('desk.sceneStrength','80');reflect();
     });
     reflect();
@@ -48,6 +50,8 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   const I18n = DeskI18n;
+  const themeButton = document.getElementById('themeBtn');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const slots = ['moonlit', 'cloudsea'];
   const urls = new Map();
   const root = document.documentElement;
@@ -59,6 +63,46 @@ document.addEventListener('DOMContentLoaded', () => {
   const loadFailure = I18n.t('背景未能载入，请重新选择图片或重试。');
   let displayedUrl = null;
   let selection = 0;
+  let reveal;
+  let requested = root.dataset.theme;
+
+  function reflectTheme() {
+    const day = requested === 'light';
+    themeButton.setAttribute('aria-checked', String(day));
+    themeButton.title = day ? I18n.t('切换到深色模式') : I18n.t('切换到浅色模式');
+  }
+
+  function changeTheme() {
+    themeButton.classList.add('interactive');
+    requested = requested === 'light' ? 'dark' : 'light';
+    reflectTheme();
+    try { localStorage.setItem('desk.theme', requested); } catch { /* Session only. */ }
+
+    // A skipped transition can still invoke its callback. Always use the last
+    // requested theme so back-to-back taps cannot restore a stale selection.
+    reveal?.skipTransition();
+    const apply = () => {
+      if (root.dataset.theme !== requested) root.dataset.theme = requested;
+    };
+    if (motion.matches || !document.startViewTransition || !CSS.registerProperty) {
+      apply();
+      return;
+    }
+    const box = themeButton.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const distance = Math.hypot(Math.max(x, innerWidth-x), Math.max(y, innerHeight-y));
+    root.style.setProperty('--reveal-center', `${x}px ${y}px`);
+    root.style.setProperty('--reveal-end', `${Math.ceil(distance / .88)}px`);
+    const current = document.startViewTransition(apply);
+    reveal = current;
+    current.ready.catch(() => {}); // Skipping a reveal is normal during rapid input.
+    current.finished.then(() => {
+      if (reveal === current) reveal = null;
+    });
+  }
+  reflectTheme();
+  themeButton.addEventListener('click', changeTheme);
+  motion.addEventListener('change', () => { if (motion.matches) reveal?.skipTransition(); });
 
   function cssImage(property) {
     const value = getComputedStyle(root).getPropertyValue(property).trim();

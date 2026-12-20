@@ -338,7 +338,7 @@ impl Prices {
     }
     fn refresh(&mut self, dir: &Path) -> Result<()> {
         let client = reqwest::blocking::Client::builder()
-            .user_agent("CodexUsageDesk/0.4")
+            .user_agent(concat!("CodexUsageDesk/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let started = std::time::Instant::now();

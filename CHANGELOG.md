@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1
+
+- The period selector now slides between equally sized options. Use the arrow keys, Home or End to change periods while the selector has focus.
+- Added an animated sun and moon switch, a soft reveal from the switch and support for reduced motion. Saved themes load before the first paint.
+
+## 0.5.0
+
+- Redesigned the desktop dashboard with persistent top navigation, full-width artwork, clearer metrics and revised light and dark themes.
+- Added hourly usage and estimated cost charts for today, selectable token categories, keyboard inspection and a detailed model breakdown.
+- Kept daily summaries, frozen prices, local background choices and existing launch shortcuts compatible with 0.4.0.
+
 ## 0.4.0 — 2026-12-13
 
 - Moved the local HTTP server, log collector, response index, costs, quota history and session queries to Rust. Existing 0.3.x databases and price versions remain usable.

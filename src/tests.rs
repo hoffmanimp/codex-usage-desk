@@ -491,3 +491,32 @@ fn timing_repair_is_opt_in_and_preserves_usage_and_charges() {
     assert_eq!(charge(), original);
     assert_eq!(repair::run(&cfg, true).unwrap()["reviewed"], 0);
 }
+
+#[test]
+fn hourly_chart_uses_shanghai_boundaries_and_preserves_unknown_costs() {
+    let (_tmp, _cfg, db) = fixture();
+    let start = day_start(now());
+    let prices = vec![price_version(10)];
+    for (i, offset) in [-1, 0, 3599999, 3600000, DAY - 1, DAY]
+        .into_iter()
+        .enumerate()
+    {
+        let mut row = r(&format!("test-{i}"));
+        row.at = start + offset;
+        if i == 2 || i == 3 {
+            row.model = "unlisted".into();
+        }
+        db::insert(&db, &row, &prices).unwrap();
+    }
+    let buckets = db::hourly_usage(&db, start).unwrap();
+    assert_eq!(buckets.len(), 3);
+    assert_eq!(
+        buckets[0],
+        json!({"hour":0,"input":2000,"cached":1400,"output":200,
+        "records":2,"priced":1,"amount":0.00668})
+    );
+    assert_eq!(buckets[1]["hour"], 1);
+    assert!(buckets[1]["amount"].is_null());
+    assert_eq!(buckets[2]["hour"], 23);
+    assert!(db::hourly_usage(&db, start + 2 * DAY).unwrap().is_empty());
+}

@@ -26,6 +26,7 @@ pub struct Snapshot {
     pub live: Vec<Record>,
     pub recent: Vec<Value>,
     pub costs: Vec<Value>,
+    pub hourly: Value,
     pub quota: Value,
     pub stats: Value,
     pub limits: Limits,
@@ -239,6 +240,7 @@ struct Collector {
     directory: Directory,
     last_changed: i64,
     costs: Vec<Value>,
+    hourly: Value,
     price_revision: usize,
     agents_due: Instant,
 }
@@ -254,6 +256,7 @@ impl Collector {
         let quota = Quota::load(&db);
         Ok(Self {
             costs: db::daily_prices(&db)?,
+            hourly: Value::Null,
             db,
             spool,
             progress: Progress {
@@ -422,6 +425,12 @@ impl Collector {
                 .query_row("SELECT coalesce(max(rowid),0) FROM responses", [], |r| {
                     r.get(0)
                 })?;
+        let today_start = day_start(now());
+        if latest != self.samples.through || self.hourly["start"] != today_start {
+            // A missing optional chart must not stop collection.
+            self.hourly =
+                json!({"start":today_start,"rows":db::hourly_usage(&self.db,today_start).ok()});
+        }
         if latest != self.samples.through {
             self.limits = db::update_samples(&self.db, &mut self.samples)?;
             self.costs = db::daily_prices(&self.db)?;
@@ -450,6 +459,7 @@ impl Collector {
             limits: self.limits.clone(),
             last_changed: self.last_changed,
             costs: self.costs.clone(),
+            hourly: self.hourly.clone(),
             pending: self.price_revision == usize::MAX,
         };
         *app.snapshot.write().unwrap() = Arc::new(view);
@@ -506,6 +516,7 @@ pub fn run(app: &App) -> Result<()> {
         if collector.price_revision != versions.len() {
             db::backfill(&collector.db, &versions)?;
             collector.price_revision = versions.len();
+            collector.hourly = Value::Null;
             collector.costs = db::daily_prices(&collector.db)?;
             publish_at = Instant::now();
         }

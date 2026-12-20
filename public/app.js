@@ -21,12 +21,14 @@ $('requestSort').value=storedChoice('desk.requestSort',['newest','oldest','cost'
 let frozenRows=null, frozenAt=null, renderedRequestRows=null, modelOptionsKey=null;
 let interval = Number(storedChoice('desk.refresh', ['5000', '10000', '30000'], '5000'));
 $('refreshInterval').value = String(interval);
-document.documentElement.dataset.theme = storedChoice('desk.theme', ['dark', 'light'], 'dark');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const numberFormatter = new Intl.NumberFormat('en-US');
 const timeFormatter = new Intl.DateTimeFormat(I18n.locale,{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 const shortDateFormatter = new Intl.DateTimeFormat(I18n.locale,{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'});
 const dayFormatter = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+const longDate = new Intl.DateTimeFormat(I18n.locale, {
+  timeZone:'Asia/Shanghai', year:'numeric', month:'long', day:'numeric', weekday:'long',
+});
 const num = n => numberFormatter.format(Math.round(n || 0));
 const compact = n => Math.abs(n) >= 1e9 ? `${(n/1e9).toFixed(2)} B` : Math.abs(n) >= 1e6 ? `${(n/1e6).toFixed(2)} M` : Math.abs(n) >= 1e3 ? `${(n/1e3).toFixed(1)} K` : num(n);
 const amount = n => `$${Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
@@ -90,19 +92,25 @@ function offlineCostReference(history) {
 
 function render() {
   const {history:h,historyStatus:hs,collector:c,live:l,resources:r,now}=data;
-  $('headerDate').textContent=dayFormatter.format(now);
+  $('headerDate').textContent=longDate.format(now);
+  $('headerDate').dateTime=dayFormatter.format(now);
   $('liveStatus').innerHTML=`<i></i> ${c.error?I18n.t('采集异常'):c.paused?I18n.t('采集已暂停'):c.backlog?I18n.t('回填本机历史'):I18n.t('本地采集中')}`;
   $('liveStatus').classList.toggle('warning',!!c.error||c.paused);
   $('pauseBtn').textContent=c.paused?I18n.t('恢复采集'):I18n.t('暂停采集');
-  $('pauseCompact').textContent=c.paused?'▷':'Ⅱ';$('pauseCompact').setAttribute('aria-label',c.paused?I18n.t('恢复采集'):I18n.t('暂停采集'));$('pauseCompact').title=c.paused?I18n.t('恢复采集'):I18n.t('暂停采集');
   $('cpu').textContent=`${r.cpu<.1?'< 0.1':r.cpu.toFixed(1)}%`;$('memory').textContent=`${Math.round(r.memoryMb)} MB`;
-  $('snapshotLabel').textContent=hs.preparing?I18n.tpl`后台回填 · 剩余 ${c.backlog||0} 个日志`:hs.running?I18n.t('总览正在更新…'):I18n.tpl`总览更新于 ${ago(hs.capturedAt,now)}${hs.pending?I18n.t(' · 有新记录'):''}`;
+  $('snapshotLabel').textContent=hs.preparing?I18n.tpl`后台回填 · 剩余 ${c.backlog||0} 个日志`:hs.running?I18n.t('总览正在更新…'):I18n.tpl`更新于 ${ago(hs.capturedAt,now)}${hs.pending?I18n.t(' · 有新记录'):''}`;
   $('snapshotLabel').title=hs.capturedAt?I18n.tpl`${fullTime(hs.capturedAt)}，上次扫描耗时 ${duration(hs.durationMs)}${hs.pending?I18n.tpl`；自动汇总最早于 ${fullTime(hs.nextAutoAfter)}`:''}`:I18n.t('首次扫描完成后显示');
-  $('refreshBtn').disabled=hs.running||hs.preparing;$('refreshBtn').innerHTML=hs.preparing?I18n.t('回填中…'):hs.running?I18n.t('汇总中…'):I18n.t('<span aria-hidden="true">↻</span> 更新总览');
+  $('refreshBtn').disabled = hs.running || hs.preparing;
+  $('refreshBtn').classList.toggle('updating', !!$('refreshBtn').disabled);
   const warnings=[I18n.t(c.error),I18n.t(hs.error)];
   if(c.unresolvedParents)warnings.push(I18n.tpl`${c.unresolvedParents} 个子任务缺少本机继承基线，历史用量覆盖可能不完整。`);
   if(h.incomplete)warnings.push(I18n.t('历史账本仍有待回填记录，当前显示上次快照；实时响应持续采集。'));
-  if(c.oversized||c.malformed)warnings.push(I18n.tpl`采集发现 ${c.oversized||0} 条超大行、${c.malformed||0} 条不可解析记录，计时覆盖可能不完整。`);
+  const timingWarning = c.oversized || c.malformed ? I18n.tpl`采集发现 ${c.oversized||0} 条超大行、${c.malformed||0} 条不可解析记录，计时覆盖可能不完整。` : '';
+  for (const id of ['timingNotice','collectionNote']) {
+    $(id).hidden = !timingWarning;
+    $(id).textContent = timingWarning;
+  }
+  $('activityButton').classList.toggle('has-note', Boolean(timingWarning));
   $('notice').hidden=!warnings.some(Boolean);$('notice').textContent=warnings.filter(Boolean).join(' ');
   renderOverview();
   renderPricing();
@@ -126,14 +134,19 @@ function renderOverview() {
   $('costCoverageBadge').title=vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('API 等价估算，非实际账单');
   $('cacheMeta').textContent=h.available?I18n.tpl`缓存读取 ${compact(h.total.cached)}`:'—';
   $('freshInput').textContent=h.available?I18n.tpl`未缓存输入 ${compact(h.total.input)}${h.total.written?I18n.tpl` · 写入 ${compact(h.total.written)}`:''}`:I18n.t('等待快照');
-  $('reasoningMeta').textContent=h.available?I18n.tpl`其中推理 ${compact(h.total.reasoning)} · ${percent(h.total.output?h.total.reasoning/h.total.output:0)}`:I18n.t('等待快照');
-  $('cachedTrack').style.width=`${h.total.tokens?100*h.total.cached/h.total.tokens:0}%`;
+  $('reasoningMeta').textContent=h.available?I18n.tpl`推理 ${compact(h.total.reasoning)} · ${percent(h.total.output?h.total.reasoning/h.total.output:0)}`:I18n.t('等待快照');
+  const input = h.total.input + h.total.cached + (h.total.written || 0);
+  $('inputMeta').textContent = h.available ? I18n.tpl`输入 ${compact(input)} · 输出 ${compact(h.total.output)}` : '—';
+  $('inputMeta').title = h.available ? num(input) + ' + ' + num(h.total.output) : '';
+  $('cacheMeta').title = $('freshInput').textContent;
+  $('costCoverageBadge').hidden = !vc?.assumed && !vc?.unpriced;
+  $('cost').classList.toggle('long-number', $('cost').textContent.length > 10);
   drawHistory();renderModels();
   document.dispatchEvent(new CustomEvent('desk:context',{detail:{days:h.days,paused:c.paused}}));
 }
 
 function frame(width,height,maxValue,label) {
-  const left=43,right=12,top=12,bottom=25,innerW=width-left-right,innerH=height-top-bottom;
+  const left=48,right=16,top=12,bottom=25,innerW=width-left-right,innerH=height-top-bottom;
   let grid='';for(let i=0;i<4;i++){const y=top+innerH*i/3;grid+=`<line x1="${left}" x2="${width-right}" y1="${y}" y2="${y}" stroke="var(--line-soft)" stroke-dasharray="3 5"/><text x="${left-9}" y="${y+4}" text-anchor="end">${esc(label(maxValue*(1-i/3)))}</text>`;}
   return {left,right,top,bottom,innerW,innerH,grid};
 }
@@ -142,7 +155,7 @@ function drawSpeed() {
   const count = data.live.outlierCount;
   exclusions.hidden = !count;
   exclusions.textContent = count ? I18n.tpl`已过滤异常计时（${num(count)} 次响应）` : '';
-  const container=$('speedChart'),width=Math.max(container.clientWidth,250),height=169;
+  const container=$('speedChart'),width=Math.max(container.clientWidth,250),height=190;
   const points=data.live.points.slice().sort((a,b)=>a.at-b.at),valid=points.filter(p=>p.generation!=null||p.effective!=null);
   if(!valid.length){container.innerHTML=I18n.t('<div class="empty-chart">暂无计时样本</div>');return;}
   const max=Math.max(10,...valid.flatMap(p=>[p.generation||0,p.effective||0]))*1.18;
@@ -158,32 +171,95 @@ function drawSpeed() {
   for(let i=0;i<5;i++){const at=start+windowSeconds*1000*i/4;body+=`<text x="${f.left+f.innerW*i/4}" y="${height-3}" text-anchor="${i===0?'start':i===4?'end':'middle'}">${windowSeconds===60?time(at).slice(3):time(at).slice(0,5)}</text>`;}
   container.innerHTML=I18n.tpl`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="窗口内每次响应的生成速度与含等待速度，单位 Token/秒">${body}</svg>`;
 }
-function drawHistory(){
-  const h=data.history,container=$('historyChart'),width=Math.max(container.clientWidth,260),height=208;
-  $('historyRange').textContent=`${h.from} — ${h.through}`;
-  $('historyTitle').textContent=chartMode==='cost'?I18n.t('每日估算费用'):I18n.t('每日 Token 用量');
-  $('historyLegend').hidden=chartMode==='cost';
-  if(!h.available){container.innerHTML=I18n.t('<div class="empty-chart">正在更新账本…</div>');return;}
-  const start=Date.parse(`${h.from}T00:00:00+08:00`),map=new Map(h.daily.map(d=>[d.date,d]));
-  const costs=new Map((data.versionedCost?.daily||[]).map(d=>[d.date,d]));
-  if(chartMode==='cost'&&!data.versionedCost?.priced){container.innerHTML=I18n.t('<div class="empty-chart">暂无已计价响应</div>');return;}
-  const series=Array.from({length:h.days},(_,i)=>{const at=start+i*86400000,date=dayFormatter.format(at);return {at,date,...(map.get(date)||{})};});
-  const max=Math.max(chartMode==='cost'?.001:1,...series.map(d=>chartMode==='cost'?costs.get(d.date)?.amount||0:d.totalTokens||0))*1.2;
-  const f=frame(width,height,max,n=>chartMode==='cost'?`$${n<1?n.toFixed(3):n.toFixed(1)}`:compact(n).replace('.0 ',''));
-  const slot=f.innerW/h.days,bw=Math.min(48,slot*.58);let body=f.grid;
-  for(let i=0;i<series.length;i++){
-    const d=series[i],xx=f.left+slot*(i+.5)-bw/2;let yy=f.top+f.innerH;
-    const c=costs.get(d.date),values=chartMode==='cost'?[[c?.amount||0,'var(--amber)']]:[[d.cacheReadTokens||0,'var(--lime)'],[(d.inputTokens||0)+(d.cacheCreationTokens||0),'var(--blue)'],[d.outputTokens||0,'var(--purple)']];
-    const tip=chartMode==='cost'?I18n.tpl`${d.date} · 已计价 ${c?.priced||0}/${c?.records||0} 条 · ${c?.priced?amount(c.amount):I18n.t('未定价')}`:I18n.tpl`${d.date} · 总计 ${num(d.totalTokens||0)} · 缓存 ${num(d.cacheReadTokens||0)} · 输出 ${num(d.outputTokens||0)}`;
-    if(chartMode==='cost'&&!c?.priced)body+=`<text x="${xx+bw/2}" y="${yy-6}" text-anchor="middle">—</text>`;
-    for(const[value,color]of values){const bh=value/max*f.innerH;yy-=bh;body+=`<rect x="${xx}" y="${yy}" width="${bw}" height="${bh}" rx="1" fill="${color}" opacity=".82" data-tip="${esc(tip)}"><title>${esc(tip)}</title></rect>`;}
-    if(h.days<=7||i%5===0||i===h.days-1)body+=`<text x="${xx+bw/2}" y="${height-3}" text-anchor="middle">${shortDate(d.at)}</text>`;
+const {seriesFor,chartStep,axisLabel} = DeskSeries;
+const categories = [...$('historyLegend').querySelectorAll('button')];
+$('historyLegend').addEventListener('click', event => {
+  const target = event.target.closest('button');
+  if (!target || !data) return;
+  target.setAttribute('aria-pressed', String(target.getAttribute('aria-pressed') !== 'true'));
+  if (!categories.some(b => b.getAttribute('aria-pressed') === 'true')) {
+    categories.forEach(b => b.setAttribute('aria-pressed', 'true'));
   }
-  container.innerHTML=I18n.tpl`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${h.days} 天${chartMode==='cost'?I18n.t('API 等价费用'):I18n.t('Token 用量')}">${body}</svg>`;
+  drawHistory();
+});
+
+function drawHistory() {
+  const h = data.history, container = $('historyChart'), money = chartMode === 'cost';
+  const {perHour,rows} = seriesFor(h, data.versionedCost, data.hourly, data.now);
+  const title = perHour
+    ? (money ? I18n.t('每小时估算费用') : I18n.t('每小时 Token 用量'))
+    : (money ? I18n.t('每日估算费用') : I18n.t('每日 Token 用量'));
+  $('historyTitle').textContent = title;
+  $('historyRange').textContent = perHour ? I18n.t('按响应完成时间 · 北京时间') :
+    (h.days === 1 ? h.from : `${h.from} — ${h.through}`);
+  $('historyLegend').hidden = money;
+  container.setAttribute('aria-label',title);
+  const enabled = categories.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.component);
+  const visibleTotal = d => enabled.reduce((sum,k) => sum+d[k],0);
+  const peak = Math.max(...rows.map(d => money ? d.cost?.amount ?? 0 : visibleTotal(d)));
+  const width = Math.max(container.clientWidth,220), height = window.innerHeight <= 820 ? 178 : width < 500 ? 200 : 234;
+  const key = JSON.stringify([perHour,rows,width,chartMode,h.available,enabled,height]);
+  if (drawHistory.key === key) return;
+  drawHistory.key = key;
+  if (!perHour && !money && !h.available) {
+    container.innerHTML = I18n.t('<div class="empty-chart">正在更新账本…</div>');
+    return;
+  }
+  if (money && !rows.some(r => r.cost?.priced)) {
+    container.innerHTML = I18n.t('<div class="empty-chart">暂无已计价响应</div>');
+    return;
+  }
+  if (!money && !rows.some(d=>d.total)) {
+    container.innerHTML = I18n.t('<div class="empty-chart">暂无用量记录</div>');
+    return;
+  }
+
+  const step = chartStep(peak || 1);
+  const labels = Array.from({length:5},(_,i) => axisLabel(i*step,money));
+  const left = Math.max(...labels.map(s => s.length))*6.9 + 12, top=11, bottom=height-31;
+  const slot = (width-left-6)/rows.length;
+  const bw = Math.min(45, slot * (rows.length < 10 ? .56 : .65));
+  const stride = Math.max(1, Math.ceil(51/slot));
+  let svg = '';
+  labels.forEach((label,i) => {
+    const y = bottom-(bottom-top)*i/4;
+    svg += `<line x1="${left}" x2="${width-4}" y1="${y}" y2="${y}" stroke="var(--line-soft)" stroke-dasharray="${i?'3 4':'none'}"/>
+      <text x="${left-11}" y="${y+4}" text-anchor="end">${label}</text>`;
+  });
+  const offset = (rows.length - 1) % stride;
+  rows.forEach((d,i)=>{
+    const center = left + (i+.5)*slot, x=center-bw/2;
+    const c = d.cost;
+    const values = money ? [[c?.amount || 0,'--spend']] :
+      enabled.map(k => [d[k], k === 'output' ? '--purple' : '--' + k]);
+    const tip = money ? I18n.tpl`${d.date} · 已计价 ${c?.priced||0}/${c?.records||0} 条 · ${c?.priced?amount(c.amount):I18n.t('未定价')}` :
+      I18n.tpl`${d.date} · 已选 ${num(visibleTotal(d))} · 缓存 ${num(d.cached)} · 未命中 ${num(d.fresh)} · 输出 ${num(d.output)}`;
+    let y=bottom, bars='';
+    for (const [value,color] of values) {
+      const bh = value/(4*step)*(bottom-top);
+      if (!(bh > 0)) continue;
+      y -= bh;
+      bars += `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" fill="var(${color})"/>`;
+    }
+    const r = Math.min(7,bw/3,(bottom-y)/2);
+    svg += `<g class="plot-bar" data-tip="${esc(tip)}" data-center="${center}">
+      <rect class="hit-area" x="${center-slot/2}" y="0" width="${slot}" height="${bottom+4}" rx="8"/>
+      <clipPath id="column-${i}"><rect x="${x}" y="${y}" width="${bw}" height="${bottom-y+r}" rx="${r}"/></clipPath>
+      <g clip-path="url(#column-${i})">${bars}</g>`;
+    if (money && c?.records && !c.priced) svg += `<text x="${center}" y="${bottom-5}" text-anchor="middle">—</text>`;
+    if (i % stride === offset) {
+      const labelX = Math.min(width - 21,center);
+      svg += `<text x="${labelX}" y="${height-6}" text-anchor="middle">${d.label}</text>`;
+    }
+    svg += '</g>';
+  });
+  container.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${title}">${svg}</svg>`;
 }
+
 function renderPricing(){
   const p=data.pricing;if(!p)return;
   $('pricingBadge').textContent=p.blocked?I18n.t('缓存异常'):p.running?I18n.t('后台检查中'):p.error?I18n.t('检查失败'):!p.versionId?I18n.t('等待首次同步'):p.stale?I18n.t('缓存待更新'):I18n.t('已同步');
+  $('pricingBadge').dataset.alert = String(Boolean(p.error || p.blocked || p.stale));
   $('priceChecked').textContent=I18n.tpl`更新于 ${ago(p.lastSuccess,data.now)}`;
   $('priceChecked').title=fullTime(p.lastSuccess);
   $('priceNext').textContent=I18n.tpl`下次检查：${fullTime(p.nextCheck)}`;
@@ -223,10 +299,75 @@ async function loadPriceVersion(){
     viewedPriceVersion=version;renderPriceRates();
   }catch{$('priceRates').textContent=I18n.t('无法读取这个版本，请重试。');}
 }
-function renderModels(){
-  const models=data.history.models;$('modelCount').textContent=models.length;
-  $('models').innerHTML=models.length?models.map((m,i)=>{const share=data.history.total.tokens?m.tokens/data.history.total.tokens:0;const retirement=data.pricing?.deprecations?.[m.name];return I18n.tpl`<div class="model"><div class="model-head"><strong title="${esc(m.name)}">${esc(m.name)}${m.fallback?I18n.t(' · 估算'):''}${retirement?I18n.tpl` · 公告下架 ${esc(retirement.shutdownDate)}`:''}</strong><span>${percent(share)}</span></div><div class="model-bar"><i style="width:${share*100}%;background:${['var(--lime)','var(--blue)','var(--purple)'][i%3]}"></i></div><div class="model-meta"><span>${compact(m.tokens)} token</span><span>缓存 ${percent(m.cached/(m.input+m.cached||1))}</span></div></div>`;}).join(''):I18n.t('<div class="empty-cell">暂无模型用量</div>');
+const modelColors = ['--cached','--fresh','--purple','--spend','--pink','--lime'];
+const modelColor = i => `var(${modelColors[i%modelColors.length]})`;
+const modelShare = n => n > 0 && n < .001 ? '&lt;0.1%' : percent(n);
+function modelLabel(m) {
+  const retirement = data.pricing?.deprecations?.[m.name];
+  return esc(m.name) + (m.fallback ? I18n.t(' · 估算') : '') +
+    (retirement ? I18n.tpl` · 公告下架 ${esc(retirement.shutdownDate)}` : '');
 }
+function renderModels() {
+  const {models,total} = data.history;
+  $('modelCount').textContent = models.length;
+  $('modelBreakdown').disabled = !models.length;
+  const visible = models.slice(0,3);
+  if (models.length > 3) {
+    const more = models.slice(3);
+    visible.push({
+      name:I18n.tpl`其余 ${more.length} 个模型`,
+      tokens:more.reduce((sum, m) => sum+m.tokens,0), combined:true,
+    });
+  }
+  let offset = 0;
+  const slices = [], entries = visible.map((m,i) => {
+    const share = total.tokens ? m.tokens/total.tokens : 0;
+    const color = modelColor(i);
+    const end = offset + share * 100;
+    slices.push(`${color} ${offset}% ${end}%`);
+    offset = end;
+    const label = modelLabel(m);
+    const details = m.combined ? compact(m.tokens) + ' tokens' :
+      I18n.tpl`${compact(m.tokens)} token · 缓存 ${percent(m.cached/(m.input+m.cached||1))}`;
+    return `<li class="model" title="${label} · ${details}">
+      <i class="legend-dot" style="background:${color}"></i>
+      <strong>${label}</strong><span>${modelShare(share)}</span>
+      <small>${details}</small>
+    </li>`;
+  });
+  const fill = total.tokens ? `conic-gradient(${slices.join(',')})` : 'var(--control)';
+  const content = entries.length
+    ? `<div aria-hidden="true" class="model-wheel" style="background:${fill}"></div>
+       <ul class="model-list">${entries.join('')}</ul>`
+    : I18n.t('<div class="empty-cell">暂无模型用量</div>');
+  if (renderModels.last !== content) {
+    $('models').innerHTML = content;
+    renderModels.last = content;
+  }
+  if ($('modelsDialog').open) renderModelBreakdown();
+}
+function renderModelBreakdown() {
+  const {models,total,from,through} = data.history;
+  $('modelPeriod').textContent = from === through ? from : `${from} — ${through}`;
+  const rows = models.map((m,i) => {
+    const share = total.tokens ? m.tokens/total.tokens : 0;
+    return `<tr>
+      <td><i class="legend-dot" style="background:${modelColor(i)}"></i>${modelLabel(m)}</td>
+      <td class="numeric">${modelShare(share)}</td>
+      <td class="numeric">${num(m.tokens)}</td><td class="numeric">${num(m.cached)}</td>
+      <td class="numeric">${num(m.input)}</td><td class="numeric">${num(m.output)}</td>
+    </tr>`;
+  }).join('');
+  if (renderModelBreakdown.last !== rows) {
+    $('modelBreakdownRows').innerHTML = rows;
+    renderModelBreakdown.last = rows;
+  }
+}
+$('modelBreakdown').addEventListener('click', () => {
+  if (!data?.history.models.length) return;
+  renderModelBreakdown();
+  $('modelsDialog').showModal();
+});
 function renderResetCredits(){
   try { DeskResetCredits.render(data); }
   catch { $('resetCreditsArea').textContent=I18n.t('重置卡显示暂不可用，请刷新页面。'); }
@@ -263,10 +404,23 @@ function renderTable(){
   $('exportBtn').disabled=!rows.length;
 }
 async function action(endpoint){if(!data)return;try{const r=await fetch(endpoint,{method:'POST',headers:{'X-Desk-Token':data.nonce}});if(!r.ok)throw new Error();await poll();}catch{toast(I18n.t('操作未完成，请稍后重试。'));}}
-$('themeBtn').addEventListener('click',()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=theme;saveChoice('desk.theme',theme);});
+// Keep native button activation (Space and Enter) and add direct keyboard travel.
+$('periods').addEventListener('keydown', event => {
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  const buttons = [...event.currentTarget.querySelectorAll('[data-days]')];
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
+  const next = {ArrowLeft:index - 1, ArrowRight:index + 1, Home:0, End:buttons.length - 1}[event.key];
+  if (!Number.isInteger(next)) return;
+  event.preventDefault();
+  const target = buttons[(next + buttons.length) % buttons.length];
+  target.focus({preventScroll:true});
+  target.click();
+});
 $('periods').addEventListener('click', event => {
   const button = event.target.closest('[data-days]');
   if (!button) return;
+  $('periods').classList.add('interactive');
   days = Number(button.dataset.days);
   selected('periods', 'days', days);
   saveChoice('desk.days', String(days));
@@ -292,7 +446,6 @@ $('priceVersionSelect').addEventListener('change',loadPriceVersion);
 $('priceModelSearch').addEventListener('input',renderPriceRates);
 $('priceLongContext').addEventListener('change',renderPriceRates);
 $('pauseBtn').addEventListener('click',()=>{if(data)action(`/api/pause?value=${!data.collector.paused}`);});
-$('pauseCompact').addEventListener('click',()=>{if(data)action(`/api/pause?value=${!data.collector.paused}`);});
 $('modelFilter').addEventListener('change',()=>{page=0;renderTable();});
 $('requestAgentFilter').addEventListener('change',()=>{page=0;renderTable();});
 $('requestSearch').addEventListener('input',()=>{page=0;renderTable();});
@@ -305,8 +458,47 @@ $('exportBtn').addEventListener('click',()=>{
   const rows=filteredRows();if(!rows.length)return toast(I18n.t('还没有可导出的响应。'));
   const blob=new Blob([DeskRequests.csv(rows)],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='codex-response-metrics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(I18n.tpl`已导出 ${rows.length} 条筛选记录`);
 });
-for(const id of ['speedChart','historyChart']){
-  const container=$(id);container.addEventListener('pointermove',e=>{const target=e.target.closest('[data-tip]');let tip=container.querySelector('.chart-tip');if(!target){tip?.remove();return;}if(!tip){tip=document.createElement('div');tip.className='chart-tip';container.appendChild(tip);}tip.textContent=target.dataset.tip;const box=container.getBoundingClientRect();tip.style.left=`${Math.max(0,Math.min(e.clientX-box.left+10,box.width-tip.offsetWidth))}px`;tip.style.top=`${Math.max(0,e.clientY-box.top-45)}px`;});container.addEventListener('pointerleave',()=>container.querySelector('.chart-tip')?.remove());
+for (const id of ['speedChart','historyChart']) {
+  const container = $(id);
+  const reset = () => {
+    container.querySelector('.chart-tip')?.remove();
+    container.querySelector('.highlight')?.classList.remove('highlight');
+  };
+  function showTip(target,x,y) {
+    if (!target) return reset();
+    container.querySelector('.highlight')?.classList.remove('highlight');
+    target.classList.add('highlight');
+    let tip=container.querySelector('.chart-tip');
+    if(!tip) {
+      tip=document.createElement('div');
+      tip.className='chart-tip';
+      tip.setAttribute('role','status');
+      container.appendChild(tip);
+    }
+    if (tip.textContent !== target.dataset.tip) tip.textContent=target.dataset.tip;
+    tip.style.left=`${Math.max(0, Math.min(x+10,container.clientWidth-tip.offsetWidth))}px`;
+    tip.style.top=`${Math.max(0,y-tip.offsetHeight-12)}px`;
+  }
+  function inspect(e) {
+    const box=container.getBoundingClientRect();
+    showTip(e.target.closest('[data-tip]'),e.clientX-box.left,e.clientY-box.top);
+  }
+  container.addEventListener('pointermove',inspect);
+  container.addEventListener('pointerdown',inspect);
+  container.addEventListener('pointerleave',e=>{ if(e.pointerType!=='touch') reset(); });
+  container.addEventListener('blur',reset);
+  document.addEventListener('pointerdown',e=>{ if (!container.contains(e.target)) reset(); });
+  container.addEventListener('keydown', e => {
+    if (e.key==='Escape') return reset();
+    if (!['ArrowLeft','ArrowRight'].includes(e.key)) return;
+    const bars = [...container.querySelectorAll('.plot-bar')];
+    if (!bars.length) return;
+    e.preventDefault();
+    let index = bars.findIndex(b=>b.classList.contains('highlight'));
+    if (index < 0 && e.key==='ArrowLeft') index=0;
+    const bar = bars[(index+bars.length+(e.key==='ArrowLeft'?-1:1))%bars.length];
+    showTip(bar,Number(bar.dataset.center),container.clientHeight/2);
+  });
 }
 document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)poll();});
 let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(data){drawSpeed();drawHistory();}},150);});

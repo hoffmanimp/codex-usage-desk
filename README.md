@@ -37,6 +37,14 @@ Launch with Codex is off by default and requires an explicit choice. It does not
 
 The default detector recognizes the Microsoft Store `OpenAI.Codex` desktop application, whose process may be named ChatGPT. For another installation type, pass `-CodexPath "full-path-to-desktop-app.exe"`. If you move the installation, run setup from its new location; selecting manual mode in the old folder first removes its startup entry.
 
+## Desktop overview
+
+The top navigation jumps to tasks, speed and individual responses. Select the collection status to check CPU, memory and log warnings or to pause and resume collection. Language, appearance and theme controls sit above the artwork.
+
+- **Today** groups indexed responses by completion hour in Beijing time. The summary figures keep using the ccusage snapshot. Coverage and update times can differ. Select the last 7 or 30 days for daily totals.
+- Toggle the legend to isolate cached input, uncached input or output. Focus the chart and use the arrow keys to inspect bars. Escape closes the tooltip.
+- **Usage by model** lists the three largest models and groups the remainder. Select **Details** for exact counts for every model.
+
 ## Interface language
 
 Choose **中文 / English** at the top of the page. The preference stays in that browser. Changing language reloads the page while preserving saved date/chart preferences. Session titles, project and agent names, model IDs and ledger values are never translated or rewritten. Language does not change the reporting time zone: all date ranges use **Asia/Shanghai**.

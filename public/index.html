@@ -3,35 +3,120 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title data-i18n="Codex 用量工作台">Codex 用量工作台</title><meta name="description" content="本地查看 Codex token、缓存、费用估算与模型输出速度。" data-i18n-content="本地查看 Codex token、缓存、费用估算与模型输出速度。">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><link rel="stylesheet" href="/clarity.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/app.js" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><link rel="stylesheet" href="/clarity.css"><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/series.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body>
-<aside class="sidebar">
-  <a class="brand" href="#overview" aria-label="Codex 用量工作台首页" data-i18n-aria-label="Codex 用量工作台首页"><svg class="brand-mark" viewBox="0 0 32 32" width="38" height="38" aria-hidden="true"><path class="logo-moon" d="M21 3C12 1 4 7 4 16C4 25 13 31 22 28C26 27 29 24 30 20C24 24 17 22 14 17C11 12 14 6 21 3Z"/><path class="logo-star" d="m25 2 1.7 4.3L31 8l-4.3 1.7L25 14l-1.7-4.3L19 8l4.3-1.7Z"/><path class="logo-ticks" d="M19 17v2m4-4v4m4-2v2"/></svg><span>Codex</span></a>
-  <nav aria-label="主导航" data-i18n-aria-label="主导航">
-    <a class="nav-item active" href="#overview" aria-current="location"><span aria-hidden="true">◫</span><span data-i18n=" 总览"> 总览</span></a>
-    <a class="nav-item" href="#sessions"><span aria-hidden="true">▥</span><span data-i18n=" 任务用量"> 任务用量</span></a>
-    <a class="nav-item" href="#speed"><span aria-hidden="true">⌁</span><span data-i18n=" 近期速度"> 近期速度</span></a>
-    <a class="nav-item" href="#requests"><span aria-hidden="true">≡</span><span data-i18n=" 单次响应"> 单次响应</span></a>
-    <a class="nav-item" href="/readme" target="_blank" rel="noreferrer" aria-label="使用说明 README" data-i18n-aria-label="使用说明 README"><span aria-hidden="true">ⓘ</span><span data-i18n=" 使用说明"> 使用说明</span></a>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="#overview" aria-label="Codex 用量工作台首页" data-i18n-aria-label="Codex 用量工作台首页"><svg class="brand-mark" viewBox="0 0 32 32" width="38" height="38" aria-hidden="true"><path class="logo-moon" d="M21 3C12 1 4 7 4 16C4 25 13 31 22 28C26 27 29 24 30 20C24 24 17 22 14 17C11 12 14 6 21 3Z"/><path class="logo-star" d="m25 2 1.7 4.3L31 8l-4.3 1.7L25 14l-1.7-4.3L19 8l4.3-1.7Z"/><path class="logo-ticks" d="M19 17v2m4-4v4m4-2v2"/></svg><span>Codex</span></a>
+    <nav aria-label="主导航" data-i18n-aria-label="主导航">
+    <a class="nav-item active" href="#overview" aria-current="location"><span data-i18n=" 总览"> 总览</span></a>
+    <a class="nav-item" href="#sessions"><span data-i18n=" 任务用量"> 任务用量</span></a>
+    <a class="nav-item" href="#speed"><span data-i18n=" 近期速度"> 近期速度</span></a>
+    <a class="nav-item" href="#requests"><span data-i18n=" 单次响应"> 单次响应</span></a>
   </nav>
-  <div class="side-bottom"><div class="resource-line"><span><span data-i18n="采集 CPU">采集 CPU</span></span><b id="cpu">—</b></div><div class="resource-line"><span><span data-i18n="面板内存">面板内存</span></span><b id="memory">—</b></div><button id="pauseBtn" class="text-button"><span data-i18n="暂停采集">暂停采集</span></button></div>
-</aside>
+    <div class="header-actions">
+      <div class="activity">
+        <button id="activityButton" type="button" aria-expanded="false" aria-controls="activityMenu">
+          <span class="status-pill" id="liveStatus"><i></i><span data-i18n=" 正在连接"> 正在连接</span></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="m7 10 5 5 5-5"/></svg>
+        </button>
+        <div id="activityMenu" class="activity-menu" hidden>
+          <div id="collectionNote" class="activity-note" hidden></div>
+          <div class="resource-line"><span><span data-i18n="采集 CPU">采集 CPU</span></span><b id="cpu">—</b></div><div class="resource-line"><span><span data-i18n="面板内存">面板内存</span></span><b id="memory">—</b></div><button id="pauseBtn" class="button secondary"><span data-i18n="暂停采集">暂停采集</span></button>
+              <a class="nav-item" href="/readme" target="_blank" rel="noreferrer" aria-label="使用说明 README" data-i18n-aria-label="使用说明 README"><span data-i18n=" 使用说明"> 使用说明</span></a>
+        </div>
+      </div>
+      <div class="language-control">
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.5" ry="9.5"/><path d="M2.5 12h19"/></svg>
+        <label class="sr-only" for="languageSelect"><span data-i18n="界面语言">界面语言</span></label><select id="languageSelect" class="language-select" aria-label="界面语言" data-i18n-aria-label="界面语言"><option value="zh" data-no-i18n>中文</option><option value="en">English</option></select>
+      </div>
+      <button class="appearance-trigger" id="appearanceBtn" title="背景与字体" aria-label="背景与字体" data-i18n-title="背景与字体" data-i18n-aria-label="背景与字体"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="3"/><circle cx="7" cy="7" r="1.5"/><path d="m3 14 4-4 3 3 3-5 4 6"/></svg><span data-i18n="外观">外观</span></button>
+      <button id="themeBtn" type="button" role="switch" aria-checked="false" aria-label="浅色模式" data-i18n-aria-label="浅色模式">
+        <span class="theme-track" aria-hidden="true">
+          <svg class="theme-sky" width="60" height="32" viewBox="0 0 60 32">
+            <g class="sky-stars">
+              <path d="M42 6q.5 4.5 4.5 5-4 .5-4.5 5-.5-4.5-4.5-5Q41.5 10.5 42 6Z"/>
+              <circle cx="51" cy="16" r="1.1"/><circle cx="46" cy="23" r=".9"/><circle cx="36" cy="20" r="1.25"/>
+            </g>
+            <g class="sky-clouds">
+              <path d="M-1 23a7 7 0 0 1 8-6 7 7 0 0 1 13 3 5 5 0 0 1 5 5H-1Z" opacity=".8"/>
+              <path d="M16 14a4 4 0 0 1 4-3 5 5 0 0 1 9 0 4 4 0 0 1 4 3Z" opacity=".52"/>
+            </g>
+          </svg>
+          <span class="theme-thumb">
+            <svg viewBox="0 0 24 24" class="theme-symbol">
+              <path class="sun-rays" d="M12 1.5v2.2m0 16.6v2.2M1.5 12h2.2m16.6 0h2.2M4.6 4.6l1.55 1.55m11.7 11.7 1.55 1.55M4.6 19.4l1.55-1.55m11.7-11.7 1.55-1.55"/>
+              <mask id="lunarPhase" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+                <rect width="24" height="24" fill="white"/>
+                <circle class="lunar-shadow" cx="16" cy="8" r="7.4" fill="black"/>
+              </mask>
+              <circle class="celestial-disc" cx="12" cy="12" r="8.4" fill="currentColor" mask="url(#lunarPhase)"/>
+            </svg>
+          </span>
+        </span>
+      </button>
+    </div>
+  </div>
+</header>
 <main id="overview">
-  <header class="page-header"><div class="header-title"><h1><span data-i18n="用量工作台">用量工作台</span><span class="header-period" id="headerDate"></span></h1></div><div class="header-actions"><label class="sr-only" for="languageSelect"><span data-i18n="界面语言">界面语言</span></label><select id="languageSelect" class="language-select" aria-label="界面语言" data-i18n-aria-label="界面语言"><option value="zh" data-no-i18n>中文</option><option value="en">English</option></select><span class="status-pill" id="liveStatus"><i></i><span data-i18n=" 正在连接"> 正在连接</span></span><button class="icon-button compact-pause" id="pauseCompact" title="暂停采集" aria-label="暂停采集" data-i18n-title="暂停采集" data-i18n-aria-label="暂停采集">Ⅱ</button><button class="appearance-trigger" id="appearanceBtn" title="背景与字体" aria-label="背景与字体" data-i18n-title="背景与字体" data-i18n-aria-label="背景与字体"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="3"/><circle cx="7" cy="7" r="1.5"/><path d="m3 14 4-4 3 3 3-5 4 6"/></svg><span data-i18n="外观">外观</span></button><button class="icon-button" id="themeBtn" title="切换明暗主题" aria-label="切换明暗主题" data-i18n-title="切换明暗主题" data-i18n-aria-label="切换明暗主题">◐</button></div></header>
-  <div class="toolbar scope-toolbar"><div class="scope-controls"><span class="scope-title"><span data-i18n="总览与任务用量">总览与任务用量</span></span><div class="segmented" id="periods" aria-label="总览与任务统计周期" data-i18n-aria-label="总览与任务统计周期"><button data-days="1" class="selected" aria-pressed="true"><span data-i18n="今天">今天</span></button><button data-days="7" aria-pressed="false"><span data-i18n="近 7 天">近 7 天</span></button><button data-days="30" aria-pressed="false"><span data-i18n="近 30 天">近 30 天</span></button></div><button class="meaning-button" data-meaning="overview" aria-label="总览统计范围说明" data-i18n-aria-label="总览统计范围说明">?</button></div><div class="snapshot-controls"><span id="snapshotLabel"><span data-i18n="准备历史快照…">准备历史快照…</span></span><button class="button secondary" id="refreshBtn"><span aria-hidden="true">↻</span><span data-i18n=" 更新总览"> 更新总览</span></button></div></div>
+  <header class="page-header">
+    <div class="wrap intro">
+      <div class="header-period"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M7.5 3v4m9-4v4M3 10h18"/></svg><time id="headerDate"></time></div>
+      <h1><span data-i18n="用量概览">用量概览</span></h1>
+      <div class="scope-controls">
+        <div class="segmented" id="periods" role="group" aria-label="总览与任务统计周期" data-i18n-aria-label="总览与任务统计周期"><button data-days="1" class="selected" aria-pressed="true"><span data-i18n="今天">今天</span></button><button data-days="7" aria-pressed="false"><span data-i18n="近 7 天">近 7 天</span></button><button data-days="30" aria-pressed="false"><span data-i18n="近 30 天">近 30 天</span></button></div>
+        <button class="meaning-button" data-meaning="overview" aria-label="总览统计范围说明" data-i18n-aria-label="总览统计范围说明">?</button>
+      </div>
+      <div class="snapshot-controls">
+        <span id="snapshotLabel"><span data-i18n="准备历史快照…">准备历史快照…</span></span>
+        <button id="refreshBtn" class="icon-button" aria-label="更新总览" data-i18n-aria-label="更新总览" title="更新总览" data-i18n-title="更新总览">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="M21 4v6h-6m6 0A9 9 0 1 0 19.7 17"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+  <div class="wrap workspace">
   <div class="notice" id="notice" role="status" hidden></div>
   <section class="metrics-grid" aria-label="用量摘要" data-i18n-aria-label="用量摘要">
-    <article class="metric-card"><div class="metric-label"><span data-i18n="Token 总量 ">Token 总量 </span><span class="metric-icon">▤</span></div><div class="metric-value" id="totalTokens">—</div><div class="metric-meta"><span data-i18n="输入 + 输出">输入 + 输出</span></div><div class="mini-track"><i id="cachedTrack"></i></div></article>
-    <article class="metric-card"><div class="metric-label"><span data-i18n="缓存命中率 ">缓存命中率 </span><span class="metric-icon green">◉</span></div><div class="metric-value green" id="cacheRate">—</div><div class="metric-meta" id="cacheMeta"><span data-i18n="缓存读取 ÷ 全部输入">缓存读取 ÷ 全部输入</span></div><div class="metric-foot" id="freshInput"><span data-i18n="等待快照">等待快照</span></div></article>
-    <article class="metric-card"><div class="metric-label"><span data-i18n="输出 Token（含推理）">输出 Token（含推理）</span><span class="metric-icon purple">↗</span></div><div class="metric-value" id="outputTokens">—</div><div class="metric-foot" id="reasoningMeta"><span data-i18n="等待快照">等待快照</span></div></article>
-    <article class="metric-card cost-card"><div class="metric-label"><span data-i18n="API 估算费用 ">API 估算费用 </span><button class="meaning-button" data-meaning="cost" aria-label="费用估算口径说明" data-i18n-aria-label="费用估算口径说明">?</button></div><div class="metric-value" id="cost">—</div><div class="metric-meta" id="versionCostCoverage"><span data-i18n="逐请求匹配价格版本 · USD">逐请求匹配价格版本 · USD</span></div><div class="metric-foot"><span class="estimate-tag" id="costCoverageBadge">USD</span></div></article>
+    <article class="metric-card">
+      <div class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12.5l10 5 10-5M2 17l10 5 10-5"/></svg><span data-i18n="Token 总量">Token 总量</span></div>
+      <div class="metric-value" id="totalTokens">—</div>
+      <div class="metric-meta" id="inputMeta"><span data-i18n="输入 + 输出">输入 + 输出</span></div>
+    </article>
+    <article class="metric-card cache-card">
+      <div class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><ellipse cx="12" cy="6" rx="8" ry="3.5"/><path d="M4 6v12c0 4.7 16 4.7 16 0V6M4 12c0 4.7 16 4.7 16 0"/></svg><span data-i18n="缓存命中率">缓存命中率</span></div>
+      <div class="metric-value" id="cacheRate">—</div>
+      <div class="metric-meta" id="cacheMeta">—</div>
+    </article>
+    <article class="metric-card output-card">
+      <div class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="M12 15V2m-5 5 5-5 5 5M4 13v5a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/></svg><span data-i18n="输出 Token">输出 Token</span></div>
+      <div class="metric-value" id="outputTokens">—</div>
+      <div class="metric-meta" id="reasoningMeta">—</div>
+    </article>
+    <article class="metric-card cost-card">
+      <div class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v12m3-9.7C13.4 7 9 7 9 10c0 2.7 6 1.4 6 4s-4.2 2.8-6.3 1.3"/></svg><span data-i18n="API 估算费用">API 估算费用</span><button class="meaning-button" data-meaning="cost" aria-label="费用估算口径说明" data-i18n-aria-label="费用估算口径说明">?</button></div>
+      <div class="metric-value" id="cost">—</div>
+      <div class="metric-meta"><span id="versionCostCoverage">—</span><span class="estimate-tag" id="costCoverageBadge">USD</span></div>
+    </article>
   </section>
+  <div class="history-grid">
+    <section class="panel history-panel"><div class="panel-heading"><div><h2 id="historyTitle"><span data-i18n="每日 Token 用量">每日 Token 用量</span></h2><p id="historyRange"><span data-i18n="历史账本快照">历史账本快照</span></p></div><div class="segmented compact" id="chartModes" aria-label="趋势指标" data-i18n-aria-label="趋势指标"><button data-chart="tokens" class="selected" aria-pressed="true">Token</button><button data-chart="cost" aria-pressed="false"><span data-i18n="估算费用">估算费用</span></button></div></div><div id="historyChart" class="history-chart" tabindex="0" aria-label="用量柱状图" data-i18n-aria-label="用量柱状图"></div><div class="chart-footer"><div class="legend" id="historyLegend" role="group" aria-label="选择图表显示的用量" data-i18n-aria-label="选择图表显示的用量"><button type="button" data-component="cached" aria-pressed="true"><i class="legend-dot cached"></i><span data-i18n="缓存读取">缓存读取</span></button><button type="button" data-component="fresh" aria-pressed="true"><i class="legend-dot fresh"></i><span data-i18n="未命中输入">未命中输入</span></button><button type="button" data-component="output" aria-pressed="true"><i class="legend-dot purple-dot"></i><span data-i18n="输出">输出</span></button></div></div></section>
 
-
-  <div class="history-grid"><section class="panel history-panel"><div class="panel-heading"><div><h2 id="historyTitle"><span data-i18n="每日 Token 用量">每日 Token 用量</span></h2><p id="historyRange"><span data-i18n="历史账本快照">历史账本快照</span></p></div><div class="segmented compact" id="chartModes" aria-label="趋势指标" data-i18n-aria-label="趋势指标"><button data-chart="tokens" class="selected" aria-pressed="true">Token</button><button data-chart="cost" aria-pressed="false"><span data-i18n="估算费用">估算费用</span></button></div></div><div id="historyChart" class="history-chart" aria-label="每日用量柱状图" data-i18n-aria-label="每日用量柱状图"></div><div class="chart-footer"><div class="legend" id="historyLegend"><span><i class="legend-dot lime"></i><span data-i18n="缓存读取">缓存读取</span></span><span><i class="legend-dot blue"></i><span data-i18n="未命中输入">未命中输入</span></span><span><i class="legend-dot purple-dot"></i><span data-i18n="输出">输出</span></span></div></div></section>
-  <section class="panel models-panel"><div class="panel-heading"><div><h2><span data-i18n="模型用量占比">模型用量占比</span></h2></div><span class="count-badge" id="modelCount">0</span></div><div id="models" class="models-list"></div><div class="quota-area" id="quotaArea" hidden></div><section class="reset-credit-card" id="resetCreditsArea" aria-label="手动重置卡" data-i18n-aria-label="手动重置卡"></section></section></div>
-
+    <div class="insights">
+      <section class="panel models-panel">
+        <div class="panel-heading"><h2 data-i18n="模型用量占比">模型用量占比</h2><span class="count-badge" id="modelCount">0</span>
+          <button type="button" class="text-button" id="modelBreakdown" disabled aria-haspopup="dialog" aria-controls="modelsDialog"><span data-i18n="用量明细">用量明细</span><span aria-hidden="true">›</span></button>
+        </div>
+        <div id="models" class="models-list"></div>
+      </section>
+      <section class="panel limit-panel">
+        <div class="quota-area" id="quotaArea" hidden></div>
+        <section class="reset-credit-card" id="resetCreditsArea" aria-label="手动重置卡" data-i18n-aria-label="手动重置卡"></section>
+      </section>
+    </div>
+  </div>
   <section class="panel pricing-panel" aria-label="官方价格同步" data-i18n-aria-label="官方价格同步">
     <div class="pricing-heading"><div class="pricing-title"><h2><span data-i18n="计价依据 · 官方 API 单价 ">计价依据 · 官方 API 单价 </span><span id="pricingBadge" class="estimate-tag"><span data-i18n="准备缓存">准备缓存</span></span></h2><span id="priceChecked" class="pricing-last">—</span></div><div class="pricing-actions"><button class="button secondary" id="priceHistoryBtn"><span data-i18n="价格历史">价格历史</span></button><button class="button secondary" id="priceCheckBtn"><span data-i18n="检查价格 ↻">检查价格 ↻</span></button></div></div>
     <div class="pricing-message warning" id="priceMessage" role="status" hidden></div>
@@ -46,7 +131,8 @@
   </section>
 
   <section class="live-section panel" id="speed" aria-label="近期响应速度" data-i18n-aria-label="近期响应速度">
-    <div class="panel-heading"><div class="section-title"><h2><span class="live-mark"></span><span data-i18n=" 近期响应速度"> 近期响应速度</span></h2><button class="meaning-button" data-meaning="speed" aria-label="三种速度的计算方式" data-i18n-aria-label="三种速度的计算方式">?</button></div><div class="scope-tools"><span><span data-i18n="统计窗口">统计窗口</span></span><div class="segmented compact" id="windows" aria-label="速度观察窗口" data-i18n-aria-label="速度观察窗口"><button data-window="60" aria-pressed="false"><span data-i18n="1 分钟">1 分钟</span></button><button data-window="300" class="selected" aria-pressed="true"><span data-i18n="5 分钟">5 分钟</span></button><button data-window="900" aria-pressed="false"><span data-i18n="15 分钟">15 分钟</span></button></div></div></div>
+    <div class="panel-heading"><div class="section-title"><h2><span data-i18n=" 近期响应速度"> 近期响应速度</span></h2><button class="meaning-button" data-meaning="speed" aria-label="三种速度的计算方式" data-i18n-aria-label="三种速度的计算方式">?</button></div><div class="scope-tools"><span><span data-i18n="统计窗口">统计窗口</span></span><div class="segmented compact" id="windows" aria-label="速度观察窗口" data-i18n-aria-label="速度观察窗口"><button data-window="60" aria-pressed="false"><span data-i18n="1 分钟">1 分钟</span></button><button data-window="300" class="selected" aria-pressed="true"><span data-i18n="5 分钟">5 分钟</span></button><button data-window="900" aria-pressed="false"><span data-i18n="15 分钟">15 分钟</span></button></div></div></div>
+    <div class="session-notice timing-note" id="timingNotice" role="status" hidden></div>
     <div class="live-layout"><div class="speed-main"><div class="speed-headline"><div><span class="metric-label"><span data-i18n="生成速度">生成速度</span></span><div class="speed-number"><span id="generationTps">—</span><small><span data-i18n="Token/秒">Token/秒</span></small></div></div><div class="effective-block"><span><span data-i18n="含等待的速度">含等待的速度</span></span><strong><span id="effectiveTps">—</span> <small class="effective-unit"><span data-i18n="Token/秒">Token/秒</span></small></strong></div></div><div class="speed-chart" id="speedChart" aria-label="每次模型响应速度图" data-i18n-aria-label="每次模型响应速度图"></div><div class="chart-footer"><div class="legend"><span><i class="legend-dot lime"></i><span data-i18n="生成时">生成时</span></span><span><i class="legend-dot blue"></i><span data-i18n="含等待">含等待</span></span></div><span id="timingExclusions" hidden></span></div></div>
     <aside class="speed-side"><div class="throughput-title"><span data-i18n="整个窗口的吞吐量">整个窗口的吞吐量</span></div><div class="throughput-number"><b id="throughput">—</b><span><span data-i18n="Token/秒">Token/秒</span></span></div><div class="divider"></div><div class="stat-row"><span><span data-i18n="已完成响应">已完成响应</span></span><b id="responseCount">—</b></div><div class="stat-row"><span><span data-i18n="生成计时可用">生成计时可用</span></span><b id="timedCount">—</b></div><div class="stat-row"><span><span data-i18n="生成速度中位数">生成速度中位数</span></span><b id="medianTps">—</b></div></aside></div>
   </section>
@@ -54,8 +140,28 @@
   <section class="panel requests-panel" id="requests"><div class="panel-heading"><div class="section-title"><h2><span data-i18n="单次响应">单次响应</span></h2><span class="scope-chip" id="requestScope"><span data-i18n="最近 200 条">最近 200 条</span></span><span id="requestBadge" class="count-badge" hidden></span><button class="meaning-button" data-meaning="requests" aria-label="响应列表范围与固定功能说明" data-i18n-aria-label="响应列表范围与固定功能说明">?</button></div><div class="request-actions"><button class="button secondary" id="freezeRequestsBtn" aria-pressed="false" disabled><span data-i18n="固定列表">固定列表</span></button><button class="button secondary" id="exportBtn"><span data-i18n="导出 CSV ">导出 CSV </span><span aria-hidden="true">↓</span></button></div></div>
     <div class="request-controls"><label class="sr-only" for="requestSearch"><span data-i18n="搜索响应记录">搜索响应记录</span></label><input id="requestSearch" type="search" maxlength="160" placeholder="搜索模型、任务或代理" autocomplete="off" data-i18n-placeholder="搜索模型、任务或代理"><label class="sr-only" for="requestAgentFilter"><span data-i18n="筛选响应代理">筛选响应代理</span></label><select id="requestAgentFilter"><option value="all" data-i18n="全部任务">全部任务</option><optgroup label="执行者身份" data-i18n-label="执行者身份"><option value="main" data-i18n="主代理任务">主代理任务</option><option value="subagent" data-i18n="子代理任务">子代理任务</option><option value="unknown" data-i18n="身份未记录">身份未记录</option></optgroup><optgroup label="派生关系" data-i18n-label="派生关系"><option value="parent" data-i18n="父代理（有子任务）">父代理（有子任务）</option></optgroup></select><label class="sr-only" for="modelFilter"><span data-i18n="筛选模型">筛选模型</span></label><select id="modelFilter"><option value="" data-i18n="全部模型">全部模型</option></select><label class="sr-only" for="requestSort"><span data-i18n="请求排序">请求排序</span></label><select id="requestSort"><option value="newest" data-i18n="最新优先">最新优先</option><option value="oldest" data-i18n="最早优先">最早优先</option><option value="cost" data-i18n="费用最高">费用最高</option><option value="duration" data-i18n="耗时最长">耗时最长</option><option value="output" data-i18n="输出最多">输出最多</option></select><button id="clearRequestFilters" class="text-button" hidden><span data-i18n="清除筛选">清除筛选</span></button></div>
     <div class="table-scroll"><table><thead><tr><th><span data-i18n="完成时间">完成时间</span></th><th><span data-i18n="模型 / 执行任务">模型 / 执行任务</span></th><th class="numeric"><span data-i18n="输入">输入</span></th><th class="numeric"><span data-i18n="缓存命中">缓存命中</span></th><th class="numeric"><span data-i18n="输出">输出</span></th><th class="numeric" title="输出 Token ÷ 生成用时" data-i18n-title="输出 Token ÷ 生成用时"><span data-i18n="生成速度">生成速度</span><br><span data-i18n="Token/秒">Token/秒</span></th><th class="numeric" title="输出 Token ÷ 含等待的总用时" data-i18n-title="输出 Token ÷ 含等待的总用时"><span data-i18n="含等待速度">含等待速度</span><br><span data-i18n="Token/秒">Token/秒</span></th><th class="numeric"><span data-i18n="响应耗时">响应耗时</span></th><th class="numeric"><span data-i18n="估算费用">估算费用</span></th></tr></thead><tbody id="requestRows"><tr><td colspan="9" class="empty-cell"><span data-i18n="正在读取本地计时记录…">正在读取本地计时记录…</span></td></tr></tbody></table></div><div class="table-footer"><span id="tableCount"><span data-i18n="0 条">0 条</span></span><div class="pagination"><button class="icon-button" id="prevPage" aria-label="上一页" data-i18n-aria-label="上一页">←</button><span id="pageLabel">1 / 1</span><button class="icon-button" id="nextPage" aria-label="下一页" data-i18n-aria-label="下一页">→</button></div></div></section>
-  <footer class="page-footer"><a class="mobile-docs" href="/readme" target="_blank" rel="noreferrer"><span data-i18n="使用说明">使用说明</span></a><div><label for="refreshInterval"><span data-i18n="刷新间隔">刷新间隔</span></label><select id="refreshInterval"><option value="5000" data-i18n="5 秒">5 秒</option><option value="10000" data-i18n="10 秒">10 秒</option><option value="30000" data-i18n="30 秒">30 秒</option></select></div></footer>
+  <footer class="page-footer"><a class="footer-docs" href="/readme" target="_blank" rel="noreferrer"><span data-i18n="使用说明">使用说明</span></a><div><label for="refreshInterval"><span data-i18n="刷新间隔">刷新间隔</span></label><select id="refreshInterval"><option value="5000" data-i18n="5 秒">5 秒</option><option value="10000" data-i18n="10 秒">10 秒</option><option value="30000" data-i18n="30 秒">30 秒</option></select></div></footer>
+  </div>
 </main>
+<dialog id="modelsDialog" aria-labelledby="modelsTitle">
+  <div class="dialog-head">
+    <div><h2 data-i18n="模型用量明细" id="modelsTitle">模型用量明细</h2><p id="modelPeriod"></p></div>
+    <form method="dialog"><button class="icon-button" aria-label="关闭" data-i18n-aria-label="关闭">×</button></form>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr>
+        <th data-i18n="模型">模型</th>
+        <th class="numeric" data-i18n="用量占比">用量占比</th>
+        <th class="numeric" data-i18n="Token 总量">Token 总量</th>
+        <th class="numeric" data-i18n="缓存读取">缓存读取</th>
+        <th class="numeric" data-i18n="未命中输入">未命中输入</th>
+        <th class="numeric" data-i18n="输出 Token">输出 Token</th>
+      </tr></thead>
+      <tbody id="modelBreakdownRows"></tbody>
+    </table>
+  </div>
+</dialog>
 <dialog id="priceDialog" aria-labelledby="priceDialogTitle"><div class="dialog-head"><h2 id="priceDialogTitle"><span data-i18n="历史价格版本">历史价格版本</span></h2><button class="icon-button" id="closePriceDialog" aria-label="关闭价格历史" data-i18n-aria-label="关闭价格历史">×</button></div><div class="dialog-content"><label for="priceVersionSelect"><span data-i18n="选择版本">选择版本</span></label><select id="priceVersionSelect"></select><div id="priceVersionInfo" class="pricing-message"></div><div class="pricing-filters"><input id="priceModelSearch" type="search" placeholder="筛选模型，如 63a" aria-label="筛选价表模型" data-i18n-placeholder="筛选模型，如 63a" data-i18n-aria-label="筛选价表模型"><label><input id="priceLongContext" type="checkbox"><span data-i18n=" 长上下文价格"> 长上下文价格</span></label></div><div class="price-rates-scroll" id="priceRates"></div><p id="priceChanges" class="pricing-message"></p><div class="pricing-details"><span id="priceNext"></span><span id="priceVersion"></span><a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noreferrer"><span data-i18n="官方价表 ↗">官方价表 ↗</span></a><a href="https://developers.openai.com/api/docs/deprecations" target="_blank" rel="noreferrer"><span data-i18n="下架公告 ↗">下架公告 ↗</span></a></div></div></dialog>
 <dialog id="quotaDialog" aria-labelledby="quotaDialogTitle">
   <div class="dialog-head"><h2 id="quotaDialogTitle"><span data-i18n="额度变化">额度变化</span></h2><button class="icon-button" id="closeQuotaDialog" aria-label="关闭额度历史" data-i18n-aria-label="关闭额度历史">×</button></div>
@@ -95,8 +201,8 @@
   <div class="dialog-head"><h2 id="meaningTitle"><span data-i18n="统计说明">统计说明</span></h2><button class="icon-button" id="closeMeaning" aria-label="关闭统计说明" data-i18n-aria-label="关闭统计说明">×</button></div>
   <div class="dialog-content">
     <section id="meaning-overview" data-meaning-topic data-title="总览统计范围" data-i18n-data-title="总览统计范围">
-      <p class="meaning-lead"><span data-i18n="上方日期控制总览和任务用量。">上方日期控制总览和任务用量。</span></p>
-      <dl class="meaning-list"><dt><span data-i18n="统计对象">统计对象</span></dt><dd><span data-i18n="本机保存的 Codex 日志，主代理和子代理都在范围内。未保存或其他设备上的用量不在其中。">本机保存的 Codex 日志，主代理和子代理都在范围内。未保存或其他设备上的用量不在其中。</span></dd><dt><span data-i18n="Token 总量">Token 总量</span></dt><dd><span data-i18n="输入 + 输出。缓存是输入的一部分，推理是输出的一部分，均不重复相加。">输入 + 输出。缓存是输入的一部分，推理是输出的一部分，均不重复相加。</span></dd><dt><span data-i18n="数字单位">数字单位</span></dt><dd><span data-i18n="K = 千，M = 百万，B = 十亿；悬停数值可看完整数字。破折号表示缺少数据或计算依据。">K = 千，M = 百万，B = 十亿；悬停数值可看完整数字。破折号表示缺少数据或计算依据。</span></dd><dt><span data-i18n="更新时间">更新时间</span></dt><dd><span data-i18n="总览按账本快照更新；任务用量按响应索引更新。两者覆盖和更新时间可能不同。">总览按账本快照更新；任务用量按响应索引更新。两者覆盖和更新时间可能不同。</span></dd></dl>
+      <p class="meaning-lead"><span data-i18n="顶部周期控制总览和任务用量。">顶部周期控制总览和任务用量。</span></p>
+      <p id="freshInput" class="input-details"></p><p class="input-details" data-i18n="小时图按已索引的响应完成时间统计，可能与总览快照的范围和更新时间不同。">小时图按已索引的响应完成时间统计，可能与总览快照的范围和更新时间不同。</p><dl class="meaning-list"><dt><span data-i18n="统计对象">统计对象</span></dt><dd><span data-i18n="本机保存的 Codex 日志，主代理和子代理都在范围内。未保存或其他设备上的用量不在其中。">本机保存的 Codex 日志，主代理和子代理都在范围内。未保存或其他设备上的用量不在其中。</span></dd><dt><span data-i18n="Token 总量">Token 总量</span></dt><dd><span data-i18n="输入 + 输出。缓存是输入的一部分，推理是输出的一部分，均不重复相加。">输入 + 输出。缓存是输入的一部分，推理是输出的一部分，均不重复相加。</span></dd><dt><span data-i18n="数字单位">数字单位</span></dt><dd><span data-i18n="K = 千，M = 百万，B = 十亿；悬停数值可看完整数字。破折号表示缺少数据或计算依据。">K = 千，M = 百万，B = 十亿；悬停数值可看完整数字。破折号表示缺少数据或计算依据。</span></dd><dt><span data-i18n="更新时间">更新时间</span></dt><dd><span data-i18n="总览按账本快照更新；任务用量按响应索引更新。两者覆盖和更新时间可能不同。">总览按账本快照更新；任务用量按响应索引更新。两者覆盖和更新时间可能不同。</span></dd></dl>
     </section>
     <section id="meaning-cost" data-meaning-topic data-title="费用如何估算" hidden data-i18n-data-title="费用如何估算">
       <p class="meaning-lead"><span data-i18n="按 API 单价估算，金额单位为美元。">按 API 单价估算，金额单位为美元。</span></p>

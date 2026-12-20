@@ -336,3 +336,30 @@ pub fn daily_prices(db: &Connection) -> Result<Vec<Value>> {
         "priced":r.get::<_,u64>(2)?,"amount":r.get::<_,Option<f64>>(3)?,"assumed":r.get::<_,u64>(4)?})))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+
+/// Group the indexed responses by completion hour. Dashboard requests reuse the
+/// collector snapshot, so changing chart modes never scans the ledger.
+pub fn hourly_usage(db: &Connection, start: i64) -> Result<Vec<Value>> {
+    let mut stmt = db.prepare(
+        "SELECT (r.at - ?1) / 3600000 AS slot,
+                sum(json_extract(r.data, '$.input')),
+                sum(json_extract(r.data, '$.cached')),
+                sum(json_extract(r.data, '$.output')),
+                count(*), count(c.amount), sum(c.amount)
+         FROM responses r LEFT JOIN charges c ON r.id = c.id
+         WHERE r.at >= ?1 AND r.at < ?2 AND json_valid(r.data)
+         GROUP BY slot ORDER BY slot",
+    )?;
+    let rows = stmt.query_map([start, start + DAY], |row| {
+        Ok(json!({
+            "hour":row.get::<_,i64>(0)?,
+            "input":row.get::<_,Option<u64>>(1)?,
+            "cached":row.get::<_,Option<u64>>(2)?,
+            "output":row.get::<_,Option<u64>>(3)?,
+            "records":row.get::<_,u64>(4)?,
+            "priced":row.get::<_,u64>(5)?,
+            "amount":row.get::<_,Option<f64>>(6)?
+        }))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

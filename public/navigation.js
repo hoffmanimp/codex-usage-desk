@@ -1,11 +1,30 @@
 'use strict';
 
 (() => {
-  const nav = document.querySelector('.sidebar nav');
+  const nav = document.querySelector('.topbar nav');
   const main = document.querySelector('main');
   if (!nav || !main) return;
+  const toggle = document.getElementById('activityButton');
+  const menu = document.getElementById('activityMenu');
+  function expanded(open) {
+    menu.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+  toggle.addEventListener('click', () => expanded(menu.hidden));
+  document.addEventListener('click', e => {
+    if (!menu.hidden && !e.target.closest('.activity')) expanded(false);
+  });
+  document.addEventListener('focusin', e => {
+    if (!menu.hidden && !e.target.closest('.activity')) expanded(false);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !menu.hidden) {
+      expanded(false);
+      toggle.focus();
+    }
+  });
   const sections = [...nav.querySelectorAll('a[href^="#"]')].map(link => ({
-    link, target: document.getElementById(link.hash.slice(1)), top: 0, navTop: 0, navHeight: 0,
+    link, target: document.getElementById(link.hash.slice(1)), top: 0, navLeft: 0, navWidth: 0,
   })).filter(section => section.target);
   if (!sections.length) return;
 
@@ -31,14 +50,14 @@
       maxScroll = Math.max(0, document.documentElement.scrollHeight - viewportHeight);
       for (const section of sections) {
         section.top = documentTop(section.target);
-        section.navTop = section.link.offsetTop;
-        section.navHeight = section.link.offsetHeight;
+        section.navLeft = section.link.offsetLeft;
+        section.navWidth = section.link.offsetWidth;
       }
       layoutDirty = false;
     }
 
     const y = Math.max(0, window.scrollY);
-    const readingLine = y + Math.min(180, viewportHeight * .25);
+    const readingLine = y + Math.max(120, Math.min(184, viewportHeight * .25));
     let current = 0;
     if (y > 2) {
       for (let i = 1; i < sections.length; i++) {
@@ -55,8 +74,8 @@
       });
     }
     if (current !== active || measured) {
-      indicator.style.height = `${sections[current].navHeight}px`;
-      indicator.style.transform = `translateY(${sections[current].navTop}px)`;
+      indicator.style.width = `${sections[current].navWidth}px`;
+      indicator.style.transform = `translateX(${sections[current].navLeft}px)`;
       nav.classList.add('has-scroll-indicator');
     }
     active = current;
@@ -78,7 +97,7 @@
   window.addEventListener('hashchange', schedule);
   if ('ResizeObserver' in window) {
     const layoutObserver = new ResizeObserver(invalidateLayout);
-    [main, nav, ...main.children].forEach(element => layoutObserver.observe(element));
+    [main, nav, ...document.querySelector('.workspace').children, ...main.children].forEach(element => layoutObserver.observe(element));
   }
   document.fonts?.ready.then(invalidateLayout);
   schedule();
