@@ -14,7 +14,7 @@ if (-not $Language) {
 }
 function Say([string]$Chinese, [string]$English) { if ($Language -eq 'zh') { return $Chinese } else { return $English } }
 if (-not $Mode) {
-    Write-Host (Say '1 创建桌面快捷方式（黑月亮启动 / 红月亮停止）' '1 Create desktop shortcuts (black moon: start / red moon: stop)')
+    Write-Host (Say '1 创建黑月亮快捷方式（打开或唤回面板）' '1 Create a black moon shortcut to open or restore the dashboard')
     Write-Host (Say '2 随 Codex 桌面版在后台启动' '2 Start in the background with Codex Desktop')
     Write-Host (Say '3 仅手动启动 / 关闭跟随启动' '3 Manual only / turn off launch with Codex')
     $deskChoice = Read-Host (Say '请选择 1、2 或 3（留空取消）' 'Choose 1, 2 or 3 (empty cancels)')
@@ -36,15 +36,22 @@ if ($Mode -ne 'manual') {
         throw (Say '请完整解压 Windows 发行包。使用源码时请先运行 npm ci 和 cargo build --release --locked。' 'Extract the full Windows package. For source builds, run npm ci and cargo build --release --locked first.')
     }
 }
-$deskShortcutSpecs = @()
 if ($Mode -eq 'shortcuts') {
-    foreach ($deskAction in @('start', 'stop')) {
-        $deskName = if ($deskAction -eq 'start') { Say 'Codex 用量面板 - 启动.lnk' 'Codex Usage Desk - Start.lnk' } else { Say 'Codex 用量面板 - 停止.lnk' 'Codex Usage Desk - Stop.lnk' }
-        $deskIcon = if ($deskAction -eq 'start') { 'logo-start-black.ico' } else { 'logo-stop-red.ico' }
-        $deskSpec = @{ Path = (Join-Path $DesktopFolder $deskName); Target = (Join-Path $deskRoot "$deskAction.cmd"); Arguments = ''; WorkingDirectory = $deskRoot; Icon = (Join-Path $deskRoot "public\$deskIcon"); Description = "$deskAction Codex Usage Desk" }
-        if ((Test-Path -LiteralPath $deskSpec.Path) -and -not (Test-DeskOwnedShortcut -Path $deskSpec.Path -Target $deskSpec.Target -Arguments '' -WorkingDirectory $deskRoot)) { throw (Say '已有同名但不属于本项目的快捷方式，未修改设置。' 'An unrelated shortcut uses the same name. Settings were not changed.') }
-        $deskShortcutSpecs += $deskSpec
+    $deskProgram = Get-DeskProgram $deskRoot
+    $deskPrevious = Join-Path $deskRoot 'start.cmd'
+    $deskNames = @('Codex 用量面板 - 启动.lnk', 'Codex Usage Desk - Start.lnk')
+    if ($Language -eq 'en') { [array]::Reverse($deskNames) }
+    $deskStartLink = Join-Path $DesktopFolder $deskNames[0]
+    # Reuse an existing launcher even when the setup language has changed.
+    foreach ($deskName in $deskNames) {
+        $deskCandidate = Join-Path $DesktopFolder $deskName
+        if (Test-DeskOwnedShortcut -Path $deskCandidate -Target $deskProgram -PreviousTarget $deskPrevious -Arguments '' -WorkingDirectory $deskRoot) {
+            $deskStartLink = $deskCandidate
+            break
+        }
     }
+    New-Item -ItemType Directory -Path $DesktopFolder -Force | Out-Null
+    Set-DeskShortcut -Path $deskStartLink -Target $deskProgram -PreviousTarget $deskPrevious -WorkingDirectory $deskRoot -Icon (Join-Path $deskRoot 'public\logo-start-black.ico') -Description 'Open Codex Usage Desk'
 }
 if ($Mode -eq 'codex') {
     New-Item -ItemType Directory -Path $StartupFolder -Force | Out-Null
@@ -52,15 +59,12 @@ if ($Mode -eq 'codex') {
 } elseif (Test-DeskOwnedShortcut -Path $deskStartupLink -Target $deskPowerShell -Arguments $deskWatchArgs -WorkingDirectory $deskRoot) {
     Remove-Item -LiteralPath $deskStartupLink
 }
-if ($Mode -eq 'shortcuts') {
-    New-Item -ItemType Directory -Path $DesktopFolder -Force | Out-Null
-    foreach ($deskSpec in $deskShortcutSpecs) { Set-DeskShortcut @deskSpec }
-}
 Save-DeskLaunchConfig -Path $deskConfigPath -Config @{ version = 1; mode = $Mode; language = $Language; codexPath = $CodexPath; updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 if ($Mode -eq 'codex' -and -not $NoStart) {
     $deskWatch = Start-Process -FilePath $deskPowerShell -ArgumentList $deskWatchArgs -WorkingDirectory $deskRoot -WindowStyle Hidden -PassThru
     $deskWatch.Dispose()
 }
-Write-Host (Say '设置已保存。已有的桌面快捷方式会保留。' 'Settings saved. Existing desktop shortcuts are kept.')
+Write-Host (Say '设置已保存。' 'Settings saved.')
+if ($Mode -eq 'shortcuts') { Write-Host (Say '双击黑月亮打开面板，关闭窗口即可退出。' 'Double-click the black moon to open the dashboard. Close the window to quit.') }
 if ($Mode -eq 'codex') { Write-Host (Say 'Windows 登录后会运行轻量监听器；发现 Codex 桌面版后启动面板，不自动打开浏览器。' 'A lightweight watcher runs after Windows sign-in and starts the dashboard when Codex Desktop opens, without opening a browser.') }
 if ($Mode -eq 'manual') { Write-Host (Say '跟随启动已关闭。可继续使用 start.cmd / stop.cmd 或已有快捷方式。' 'Launch with Codex is disabled. Use start.cmd / stop.cmd or existing shortcuts.') }

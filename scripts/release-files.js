@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs');const path=require('node:path');
-const ROOT_FILES=['.gitignore','LICENSE','README.md','README.zh-CN.md','CHANGELOG.md','package.json','package-lock.json','Cargo.toml','Cargo.lock','start.cmd','start.ps1','stop.cmd','stop.ps1','setup.cmd','setup.ps1','watch-codex.ps1'];
+const ROOT_FILES=['.gitignore','LICENSE','README.md','README.zh-CN.md','CHANGELOG.md','package.json','package-lock.json','Cargo.toml','Cargo.lock','build.rs','start.cmd','start.ps1','stop.cmd','stop.ps1','setup.cmd','setup.ps1','watch-codex.ps1'];
 const DIRECTORIES=['src','public','scripts','test','tests'];
 const forbidden=/(^|\/)(?:\.git|\.state|node_modules|dist|artifacts|auth\.json|profile\.json|config\.toml|\.env(?:\..*)?)(?:\/|$)|\.(?:sqlite(?:-wal|-shm)?|db|log|lnk|pem|key)$/i;
 const textFile=/\.(?:js|rs|toml|lock|json|md|ps1|cmd|css|html|svg|txt)$/i;

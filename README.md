@@ -6,20 +6,22 @@ A local, read-only dashboard for Codex token usage, response speed, conversation
 
 ## Quick start
 
-The Windows x64 download includes the Rust application, web interface and a pinned ccusage executable. You need local Codex logs. You can run the package without installing Node.js or Rust or creating an API key.
+The Windows x64 package includes the Rust application, embedded interface and a pinned ccusage executable. It uses local Codex logs and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). You can run the package without Chrome, Node.js, Rust or an API key.
 
 1. Download the file ending in `windows-x64.zip` from [GitHub Releases](https://github.com/hoffmanimp/codex-usage-desk/releases/latest). Extract the full folder to a writable location.
-2. Double-click `start.cmd` to open the [local dashboard](http://127.0.0.1:48765/). Use `setup.cmd` for optional desktop shortcuts or launch with Codex.
-3. Run `stop.cmd` to shut down gracefully. Keep the `bin` directory alongside the application.
+2. Double-click **`codex-usage-desk.exe`** or `start.cmd` to open the standalone window. Opening it again restores the same window. Keep the `bin` directory alongside the application.
+3. Close the window with **×**, **Alt+F4** or **Ctrl+W** to stop the local server and collector. Minimizing or reloading keeps them running. You can also use `stop.cmd`.
 
-**Upgrading from 0.3.x** requires stopping the old dashboard with its original `stop.cmd` first. Back up `.state`, then copy the contents of the inner release folder over the old installation. Keep `.state` or your custom `CODEX_DESK_STATE` path to reuse the ledger, price history and checkpoints. Open the same address in the same browser to keep custom backgrounds.
+**Upgrading** — Run the old `stop.cmd` first. Back up `.state`, then copy the contents of the new inner folder into the old installation. Keep the existing state path to reuse your ledger, prices and checkpoints. The window has a separate WebView2 profile. Select your preferred language, appearance and personal images once in the window. Your previous browser settings stay available in browser mode.
+
+For a browser tab, run `start.cmd --browser`. For a background service only, use `start.cmd --server` (also `--no-browser`) or `codex-usage-desk.exe --server`. In these modes [the local dashboard](http://127.0.0.1:48765/) stays available after you close a browser tab. Opening the desktop app attaches to that same service and closing its window then stops the service.
 
 ## Choose a launch mode
 
 Run `setup.cmd` again to change modes, or use:
 
 ```powershell
-# Desktop shortcuts: black moon to start, red moon to stop
+# Create the black moon shortcut
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode shortcuts -Language en
 
 # Start quietly with Codex Desktop
@@ -29,7 +31,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode codex 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode manual -Language en
 ```
 
-- **Desktop shortcuts** create start and stop links to the current installation, with no developer-specific paths.
+- Choose **Create a black moon shortcut** in `setup.cmd` to open or restore the app with one desktop icon. Close the window to stop the service. Running setup again updates this installation’s existing launch shortcut.
 - **Launch with Codex** installs a lightweight watcher in the current user's Windows Startup folder. After Windows sign-in, it checks for Codex Desktop every five seconds. When the desktop app opens, it starts the dashboard service without opening a browser.
 - **Manual mode** removes this installation's startup entry. The watcher exits at its next check. Existing desktop shortcuts are kept.
 
@@ -47,11 +49,11 @@ The top navigation jumps to tasks, speed and individual responses. Select the co
 
 ## Interface language
 
-Choose **中文 / English** at the top of the page. The preference stays in that browser. Changing language reloads the page while preserving saved date/chart preferences. Session titles, project and agent names, model IDs and ledger values are never translated or rewritten. Language does not change the reporting time zone: all date ranges use **Asia/Shanghai**.
+Choose **中文 / English** at the top. The preference stays in the current desktop or browser profile. Changing language reloads the page while preserving saved date and chart preferences. Session titles, project and agent names, model IDs and ledger values are never translated or rewritten. All date ranges use **Asia/Shanghai**.
 
 ## Personal backgrounds
 
-Open **Appearance**. Use **Change** under Dark background or Light background to choose a PNG, JPEG or WebP image up to 25 MB. **Follow theme** uses the matching image automatically. **Restore** switches one slot back to its bundled illustration. Images stay in IndexedDB for the current browser profile and dashboard address. Clearing site data also clears personal images.
+Open **Appearance**. Use **Change** under Dark background or Light background to choose a PNG, JPEG or WebP image up to 25 MB. **Follow theme** uses the matching image automatically. **Restore** switches one slot back to its bundled illustration. Images stay in IndexedDB for the current desktop or browser profile and dashboard address. Clearing site data also clears personal images.
 
 ## Features and scope
 
@@ -105,7 +107,7 @@ The desktop-follow configuration always stays in the installation's `.state/laun
 
 ## Develop and package
 
-Source builds require stable Rust with edition 2024 support, a C/C++ toolchain and Node.js 24.16 or later. Use x64 MSVC on Windows. npm supplies pinned ccusage, UI tests and packaging tools. Rebuild after changing embedded web assets.
+Source builds require Rust 1.92 or later, a C/C++ toolchain and Node.js 24.16 or later. On Windows use x64 MSVC and the Windows SDK. npm supplies pinned ccusage, UI tests and packaging tools. Rebuild after changing embedded web assets.
 
 ```text
 npm ci

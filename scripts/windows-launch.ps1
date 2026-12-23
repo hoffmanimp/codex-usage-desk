@@ -26,16 +26,18 @@ function Get-DeskCodexDesktopIds {
 }
 
 function Test-DeskOwnedShortcut {
-    param([string]$Path, [string]$Target, [string]$Arguments, [string]$WorkingDirectory)
+    param([string]$Path, [string]$Target, [string]$Arguments, [string]$WorkingDirectory, [string]$PreviousTarget)
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
     $deskShell = New-Object -ComObject WScript.Shell
     $deskLink = $deskShell.CreateShortcut($Path)
-    return $deskLink.TargetPath -eq $Target -and $deskLink.Arguments -eq $Arguments -and $deskLink.WorkingDirectory -eq $WorkingDirectory
+    if ($deskLink.WorkingDirectory -ne $WorkingDirectory) { return $false }
+    if ($PreviousTarget -and $deskLink.TargetPath -eq $PreviousTarget -and $deskLink.Arguments -eq '') { return $true }
+    return $deskLink.TargetPath -eq $Target -and $deskLink.Arguments -eq $Arguments
 }
 
 function Set-DeskShortcut {
-    param([string]$Path, [string]$Target, [string]$Arguments = '', [string]$WorkingDirectory, [string]$Icon, [string]$Description, [int]$WindowStyle = 1)
-    if ((Test-Path -LiteralPath $Path) -and -not (Test-DeskOwnedShortcut -Path $Path -Target $Target -Arguments $Arguments -WorkingDirectory $WorkingDirectory)) {
+    param([string]$Path, [string]$Target, [string]$Arguments = '', [string]$WorkingDirectory, [string]$Icon, [string]$Description, [int]$WindowStyle = 1, [string]$PreviousTarget)
+    if ((Test-Path -LiteralPath $Path) -and -not (Test-DeskOwnedShortcut -Path $Path -Target $Target -Arguments $Arguments -WorkingDirectory $WorkingDirectory -PreviousTarget $PreviousTarget)) {
         throw "An unrelated shortcut already exists: $Path"
     }
     $deskShell = New-Object -ComObject WScript.Shell

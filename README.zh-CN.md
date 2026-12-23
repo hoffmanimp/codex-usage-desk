@@ -6,20 +6,22 @@
 
 ## 快速开始
 
-Windows x64 发行包内含 Rust 主程序、界面资源和固定版本的 ccusage。需要本机 Codex 日志，无需安装 Node.js、Rust 或另建 API 密钥。
+Windows x64 发行包内含 Rust 主程序、界面资源和固定版本的 ccusage。独立窗口使用 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，统计来自本机 Codex 日志。无需启动 Chrome、安装 Node.js 或 Rust，也无需另建 API 密钥。
 
 1. 从 [GitHub Releases](https://github.com/hoffmanimp/codex-usage-desk/releases/latest) 下载文件名以 `windows-x64.zip` 结尾的压缩包。将整个文件夹解压到可写的长期目录。
-2. 双击 `start.cmd` 即可打开 [本地面板](http://127.0.0.1:48765/)。需要桌面快捷方式或随 Codex 启动时，双击 `setup.cmd`。
-3. 使用 `stop.cmd` 正常停止。请保留同目录下的 `bin` 文件夹。
+2. 双击 **`codex-usage-desk.exe`** 或 `start.cmd` 打开独立窗口。再次启动会唤回原窗口。请保留同目录下的 `bin` 文件夹。
+3. 点 **×**、按 **Alt+F4** 或 **Ctrl+W** 关闭窗口，面板会一并停止采集和本地服务。最小化或刷新不会退出。也可使用 `stop.cmd` 停止。
 
-**从 0.3.x 升级** 时，先用旧版的 `stop.cmd` 停止面板并备份 `.state`。把新版压缩包内层文件夹的内容覆盖到原安装目录，保留原有 `.state` 或 `CODEX_DESK_STATE` 路径。下次启动会读取原有账本、价表和采集进度。沿用原浏览器和地址即可继续使用自选背景。
+**升级时**，先用旧版的 `stop.cmd` 停止面板并备份 `.state`。把新版压缩包内层文件夹的内容覆盖到原安装目录，保留原有 `.state` 或 `CODEX_DESK_STATE` 路径。下次启动会读取原有账本、价表和采集进度。独立窗口使用单独的 WebView2 配置，首次使用时请在窗口内重新选择语言、外观和自选背景。原浏览器中的设置会保留。
+
+如需浏览器模式，可运行 `start.cmd --browser`。只启动后台服务可用 `start.cmd --server`、原来的 `start.cmd --no-browser` 或 `codex-usage-desk.exe --server`。这两种模式下，关闭浏览器标签页后仍可访问[本地面板](http://127.0.0.1:48765/)。此时打开独立窗口会接管原服务，关闭窗口即退出服务。
 
 ## 选择启动方式
 
 重新运行 `setup.cmd` 即可更改设置，也可直接调用：
 
 ```powershell
-# 创建桌面快捷方式：黑月亮启动，红月亮停止
+# 创建黑月亮桌面快捷方式
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode shortcuts -Language zh
 
 # 随 Codex 桌面版在后台启动
@@ -29,7 +31,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode codex 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode manual -Language zh
 ```
 
-- **快捷方式**：建立启动和停止快捷方式，引用当前解压目录，不含开发者电脑的固定路径。
+- 在 `setup.cmd` 选择 **创建黑月亮快捷方式**，桌面只需一个图标。双击打开或唤回面板，关闭窗口即可退出。再次运行会更新本安装已有的启动快捷方式。
 - **随 Codex 启动**：在当前用户的 Windows“启动”文件夹中注册一个轻量后台监听器。登录 Windows 后，每 5 秒检查一次 Codex 桌面进程；发现桌面版启动时启动面板服务，不自动打开浏览器。
 - **手动模式**：移除本安装创建的跟随启动入口，监听器在下一次检查时退出。已有桌面快捷方式保留。
 
@@ -47,11 +49,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode manual
 
 ## 中英文切换
 
-页面顶部可选择 **中文 / English**，选择保存在当前浏览器中。切换语言会刷新界面，日期和图表偏好保留。会话标题、项目名、代理名、模型名、响应 ID 和账本内容不翻译、不改写。界面语言不改变统计时区；日期仍按 **Asia/Shanghai** 计算。
+面板顶部可选择 **中文 / English**，偏好保存在当前窗口或浏览器的配置中。切换语言会刷新界面，日期和图表偏好保留。会话标题、项目名、代理名、模型名、响应 ID 和账本内容不翻译、不改写。日期仍按 **Asia/Shanghai** 计算。
 
 ## 自选背景
 
-打开**外观**，在“深色背景”或“浅色背景”下点**更换**，选择一张不超过 25 MB 的 PNG、JPEG 或 WebP 图片。“随主题”会自动使用对应的图片。点**还原**可以单独恢复该主题的内置插画。自选图片保存在当前浏览器和面板地址对应的 IndexedDB 中。清除该站点的数据也会清除自选图片。
+打开**外观**，在“深色背景”或“浅色背景”下点**更换**，选择一张不超过 25 MB 的 PNG、JPEG 或 WebP 图片。“随主题”会自动使用对应的图片。点**还原**可以单独恢复该主题的内置插画。自选图片保存在当前桌面窗口或浏览器配置和面板地址对应的 IndexedDB 中。清除该站点的数据也会清除自选图片。
 
 ## 功能与统计口径
 
@@ -105,7 +107,7 @@ Fast 依据日志档位识别，采用对应模型及档位价格。未记录档
 
 ## 开发与打包
 
-从源码运行需要支持 Rust 2024 的稳定工具链、C/C++ 编译器和 Node.js 24.16 或更高版本。Windows 使用 x64 MSVC 工具链。npm 用于取得固定版本的 ccusage、测试前端和制作发行包。源代码中的网页资源在编译时嵌入主程序，改动后需重新编译。
+从源码运行需要 Rust 1.92 或更高版本、C/C++ 编译器和 Node.js 24.16 或更高版本。Windows 使用 x64 MSVC 工具链和 Windows SDK。npm 用于取得固定版本的 ccusage、测试前端和制作发行包。源代码中的网页资源在编译时嵌入主程序，改动后需重新编译。
 
 ```text
 npm ci

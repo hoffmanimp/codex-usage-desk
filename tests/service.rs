@@ -43,7 +43,8 @@ impl Fixture {
             .build()
             .unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_codex-usage-desk"));
-        cmd.env("CODEX_HOME", dir.path().join("home"))
+        cmd.arg("--server")
+            .env("CODEX_HOME", dir.path().join("home"))
             .env("CODEX_DESK_STATE", dir.path().join("state"))
             .env("CODEX_DESK_PORT", port.to_string())
             .env("CODEX_DESK_CODEX_BIN", dir.path().join("nonexistent"))
@@ -229,6 +230,72 @@ fn local_api_enforces_origin_method_and_token_and_serves_the_ui() {
         serde_json::from_slice(&post("/api/reset-credits/refresh").bytes().unwrap()).unwrap();
     assert_eq!(v["resetCredits"]["error"], "client_missing");
     assert_eq!(post("/api/reset-credits/refresh").status(), 202);
+}
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an interactive Windows desktop with WebView2"]
+fn closing_the_only_window_stops_the_attached_service() {
+    use std::os::windows::process::CommandExt;
+    let mut f = Fixture::new();
+    let pid = f.child.id();
+    let activate = || {
+        let mut second = Command::new(env!("CARGO_BIN_EXE_codex-usage-desk"))
+            .env("CODEX_HOME", f.state().join("home"))
+            .env("CODEX_DESK_STATE", f.state().join("state"))
+            .env("CODEX_DESK_PORT", f.base.rsplit(':').next().unwrap())
+            .creation_flags(0x08000000)
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if let Some(status) = second.try_wait().unwrap() {
+                assert!(status.success());
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let _ = second.kill();
+        let _ = second.wait();
+        panic!("Duplicate launch did not attach to the running instance");
+    };
+    let window = |close: bool| {
+        let script = r#"
+            $app = Get-Process -Id ([int]$env:DESK_TEST_PID) -ErrorAction Stop
+            for ($n = 0; $n -lt 150; $n++) {
+                $app.Refresh()
+                if ($app.MainWindowTitle -eq 'Codex Usage Desk' -and (Test-Path -LiteralPath $env:DESK_TEST_PROFILE)) {
+                    if ($env:DESK_TEST_CLOSE -eq 'true' -and -not $app.CloseMainWindow()) { exit 2 }
+                    exit 0
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            exit 1
+        "#;
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("DESK_TEST_PID", pid.to_string())
+            .env("DESK_TEST_PROFILE", f.state().join("state/webview2"))
+            .env("DESK_TEST_CLOSE", close.to_string())
+            .creation_flags(0x08000000)
+            .status()
+            .unwrap();
+        assert!(status.success(), "Desktop window did not open or close");
+    };
+    activate();
+    window(false);
+    assert!(f.state().join("state/webview2").is_dir());
+    activate();
+    f.until(|v| v["collector"]["sourceReady"] == true);
+    window(true);
+    for _ in 0..120 {
+        if let Some(status) = f.child.try_wait().unwrap() {
+            assert!(status.success());
+            assert!(!f.state().join("state/server.json").exists());
+            assert!(f.client.get(f.url("/api/health")).send().is_err());
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("Dashboard service remained running after closing the window");
 }
 #[test]
 fn quota_only_events_keep_both_windows_without_creating_usage_or_extra_history() {

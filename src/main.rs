@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod collector;
 mod db;
+#[cfg(windows)]
+mod desktop;
 mod model;
 mod parser;
 mod pricing;
@@ -389,10 +392,17 @@ async fn background(app: Arc<App>) {
         Prices::start(&app.prices, &app.cfg.state, false);
     }
 }
-async fn stop(app: Arc<App>) {
+async fn stop(app: Arc<App>, show: bool) {
     let signal = app.cfg.state.join(format!("stop-{}", app.instance));
+    #[cfg(windows)]
+    let window = desktop::session(app.clone(), show);
+    #[cfg(not(windows))]
+    let window = std::future::pending::<()>();
+    #[cfg(not(windows))]
+    let _ = show;
     tokio::select! {
-        _=tokio::signal::ctrl_c()=>{},
+        Ok(())=tokio::signal::ctrl_c()=>{},
+        _=window=>{},
         _=async{while !signal.exists(){tokio::time::sleep(Duration::from_millis(300)).await;}}=>{let _=fs::remove_file(signal);}
     }
     app.closing.store(true, Ordering::Relaxed);
@@ -404,11 +414,20 @@ async fn main() -> Result<()> {
         println!("Codex Usage Desk {VERSION}");
         return Ok(());
     }
+    let show = cfg!(windows) && (args.is_empty() || args == ["--desktop"]);
     let repair = args == ["--repair-timing"] || args == ["--repair-timing", "--apply"];
     ensure!(
-        args.is_empty() || repair,
-        "usage: codex-usage-desk [--version | --repair-timing [--apply]]"
+        args.is_empty() || show || args == ["--server"] || repair,
+        "usage: codex-usage-desk [--desktop | --server | --version | --repair-timing [--apply]]"
     );
+    let result = run(show, repair, args.len() == 2).await;
+    #[cfg(windows)]
+    if show && let Err(e) = &result {
+        desktop::show_error(&format!("{e:#}"));
+    }
+    result
+}
+async fn run(show: bool, repair: bool, apply: bool) -> Result<()> {
     let cfg = config()?;
     fs::create_dir_all(&cfg.state)?;
     let lock = fs::OpenOptions::new()
@@ -417,10 +436,15 @@ async fn main() -> Result<()> {
         .create(true)
         .truncate(false)
         .open(cfg.state.join("desk.lock"))?;
-    fs2::FileExt::try_lock_exclusive(&lock)
-        .context("another dashboard is using this state directory")?;
+    if let Err(e) = fs2::FileExt::try_lock_exclusive(&lock) {
+        #[cfg(windows)]
+        if show && e.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+            return desktop::activate(&cfg).await;
+        }
+        return Err(e).context("another dashboard is using this state directory");
+    }
     if repair {
-        println!("{}", repair::run(&cfg, args.len() == 2)?);
+        println!("{}", repair::run(&cfg, apply)?);
         return Ok(());
     }
     let listener = TcpListener::bind(("127.0.0.1", cfg.port))
@@ -467,10 +491,13 @@ async fn main() -> Result<()> {
     );
     let router = Router::new().fallback(route).with_state(app.clone());
     let result = axum::serve(listener, router)
-        .with_graceful_shutdown(stop(app.clone()))
+        .with_graceful_shutdown(stop(app.clone(), show))
         .await;
     app.closing.store(true, Ordering::Relaxed);
     let _ = handle.join();
+    // The state lock is held until the collector has flushed its last batch.
+    let _ = fs::remove_file(app.cfg.state.join("server.json"));
+    let _ = fs::remove_file(app.cfg.state.join(format!("show-{}", app.instance)));
     result?;
     Ok(())
 }

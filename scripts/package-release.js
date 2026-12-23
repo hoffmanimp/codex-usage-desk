@@ -45,14 +45,28 @@ function build() {
 function notices() {
   const metadata = JSON.parse(run('cargo',['metadata','--locked','--offline','--filter-platform',target,'--format-version','1']));
   const sections = ['Rust dependencies for '+target+'. See bin/ccusage-LICENSE.txt for the standalone ccusage utility.'];
+  const bindings = new Set(['webview2-com@0.39.1','webview2-com-macros@0.8.1','webview2-com-sys@0.39.1']);
   for (const p of metadata.packages.filter(p=>p.source)) {
     const base = path.dirname(p.manifest_path);
+    // These crates omit the shared workspace license. Both upstream revisions
+    // point to the same wravery/webview2-rs LICENSE blob (de9a7e660e17).
+    if (bindings.has(p.name+'@'+p.version)) {
+      sections.push('==== '+p.name+' '+p.version+' (MIT, see webview2-rs below)');
+      if (p.name==='webview2-com-sys') {
+        const loader=fs.readFileSync(path.join(base,'x64','WebView2LoaderStatic.lib'));
+        if(sha256(loader)!=='89c6b872783b8f6c3cedbff618adb42082d455c615453ae10cfc753f1e8f25d8') throw Error('Check the WebView2 SDK notices against the updated loader.');
+      }
+      continue;
+    }
     const files = fs.readdirSync(base,{withFileTypes:true})
       .filter(f=>f.isFile() && /^(LICEN[CS]E|COPYING|NOTICE)/i.test(f.name)).map(f=>f.name).sort();
     if (!files.length) throw Error('Missing license for '+p.name);
     sections.push('==== '+p.name+' '+p.version+' ('+p.license+') ====');
     for (const file of files) sections.push(fs.readFileSync(path.join(base,file),'utf8').trim());
   }
+  sections.push('==== webview2-rs',read('scripts/licenses/webview2-rs-LICENSE.txt').toString(),
+    '==== Microsoft.Web.WebView2 1.0.3800.47 (WebView2LoaderStatic)',
+    read('scripts/licenses/webview2-sdk-LICENSE.txt').toString(),read('scripts/licenses/webview2-sdk-NOTICE.txt').toString());
   return Buffer.from(sections.join('\n\n')+'\n');
 }
 

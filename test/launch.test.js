@@ -10,24 +10,38 @@ function fixture(){
   return {parent,root,desktop:path.join(parent,'desktop'),startup:path.join(parent,'startup'),close(){const real=fs.realpathSync(parent);assert.equal(path.dirname(real).toLowerCase(),fs.realpathSync(os.tmpdir()).toLowerCase());assert.ok(path.basename(real).startsWith('desk-launch-'));fs.rmSync(real,{recursive:true,force:true});}};
 }
 function ps(args){if(args[0]==='-Command')args=['-Command','[Console]::OutputEncoding = New-Object Text.UTF8Encoding($false); '+args[1]];return spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass',...args],{encoding:'utf8',windowsHide:true,timeout:20000,env:{...process.env,CODEX_DESK_STATE:''}});}
-function setup(f,mode){return ps(['-File',path.join(f.root,'setup.ps1'),'-Mode',mode,'-Language','en','-DesktopFolder',f.desktop,'-StartupFolder',f.startup,'-NoStart']);}
+function setup(f,mode,lang='en'){return ps(['-File',path.join(f.root,'setup.ps1'),'-Mode',mode,'-Language',lang,'-DesktopFolder',f.desktop,'-StartupFolder',f.startup,'-NoStart']);}
 
 test('portable launchers contain no installation-specific path',()=>{
   for(const action of ['start','stop']){const s=fs.readFileSync(path.resolve(__dirname,'..',action+'.cmd'),'utf8');assert.ok(s.includes(`%~dp0${action}.ps1`));assert.equal(/C:\\Users\\/i.test(s),false);}
 });
-test('setup creates opt-in shortcuts, persists the selected mode and removes only its own startup entry',{skip:!windows},()=>{
+test('the installer upgrades its old start.cmd shortcut without switching on the follower',{skip:!windows},()=>{
+  const f=fixture();try{
+    fs.mkdirSync(f.desktop);
+    const link=quote(path.join(f.desktop,'Codex Usage Desk - Start.lnk'));
+    const create=ps(['-Command',`$s=New-Object -ComObject WScript.Shell;$l=$s.CreateShortcut(${link});$l.TargetPath=${quote(path.join(f.root,'start.cmd'))};$l.WorkingDirectory=${quote(f.root)};$l.Save()`]);
+    assert.equal(create.status,0,create.stderr);
+    const result=setup(f,'shortcuts');assert.equal(result.status,0,result.stderr);
+    const read=ps(['-Command',`$s=New-Object -ComObject WScript.Shell;$l=$s.CreateShortcut(${link});$l.TargetPath`]);
+    assert.equal(read.stdout.trim(),path.join(f.root,'codex-usage-desk.exe'));
+    const switched=setup(f,'shortcuts','zh');assert.equal(switched.status,0,switched.stderr);
+    assert.deepEqual(fs.readdirSync(f.desktop),['Codex Usage Desk - Start.lnk']);
+    assert.equal(fs.existsSync(f.startup),false);
+  }finally{f.close();}
+});
+test('setup creates one opt-in shortcut, persists the selected mode and removes only its own startup entry',{skip:!windows},()=>{
   const f=fixture();try {
     let result=setup(f,'shortcuts');assert.equal(result.status,0,result.stderr);
-    assert.equal(fs.readdirSync(f.desktop).length,2);assert.equal(fs.existsSync(f.startup),false);
+    assert.equal(fs.readdirSync(f.desktop).length,1);assert.equal(fs.existsSync(f.startup),false);
     let config=JSON.parse(fs.readFileSync(path.join(f.root,'.state/launch.json'),'utf8'));assert.equal(config.mode,'shortcuts');
     const inspect=ps(['-Command',`$s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut(${quote(path.join(f.desktop,'Codex Usage Desk - Start.lnk'))}); @{target=$l.TargetPath;icon=$l.IconLocation}|ConvertTo-Json -Compress`]);
-    const link=JSON.parse(inspect.stdout);assert.equal(link.target,path.join(f.root,'start.cmd'));assert.ok(link.icon.endsWith('logo-start-black.ico,0'));
+    const link=JSON.parse(inspect.stdout);assert.equal(link.target,path.join(f.root,'codex-usage-desk.exe'));assert.ok(link.icon.endsWith('logo-start-black.ico,0'));
     result=setup(f,'codex');assert.equal(result.status,0,result.stderr);const entry=fs.readdirSync(f.startup)[0];assert.ok(entry.endsWith('.lnk'));
-    const conflict=path.join(f.desktop,'Codex Usage Desk - Stop.lnk');
+    const conflict=path.join(f.desktop,'Codex Usage Desk - Start.lnk');
     const replace=ps(['-Command',`$s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut(${quote(conflict)});$l.TargetPath="$env:WINDIR\\notepad.exe";$l.Save()`]);assert.equal(replace.status,0,replace.stderr);
     const bytes=fs.readFileSync(conflict);result=setup(f,'shortcuts');assert.notEqual(result.status,0);assert.deepEqual(fs.readFileSync(conflict),bytes);assert.ok(fs.existsSync(path.join(f.startup,entry)));
     assert.equal(JSON.parse(fs.readFileSync(path.join(f.root,'.state/launch.json'),'utf8')).mode,'codex');
-    result=setup(f,'manual');assert.equal(result.status,0,result.stderr);assert.deepEqual(fs.readdirSync(f.startup),[]);assert.equal(fs.readdirSync(f.desktop).length,2);
+    result=setup(f,'manual');assert.equal(result.status,0,result.stderr);assert.deepEqual(fs.readdirSync(f.startup),[]);assert.equal(fs.readdirSync(f.desktop).length,1);
   }finally{f.close();}
 });
 test('desktop detection rejects Codex app-server helpers and the legacy ChatGPT app',{skip:!windows},()=>{

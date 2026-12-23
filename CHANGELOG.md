@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- The Windows app opens in its own WebView2 window. Launch the executable again to restore it, including when the service was started by the Codex follower.
+- Setup creates a single black moon shortcut to open or restore the window.
+- Closing the window stops collection and releases the local port. Reloads, language changes and minimizing keep the app running.
+- Use `start.cmd --browser` for a regular tab or `start.cmd --server` for background collection. The desktop window stores appearance preferences and custom backgrounds separately from your browser.
+
 ## 0.5.2
 
 - Keep five-hour and weekly readings separate when a log omits a window or changes their order. Earlier readings retain their timestamps and never create extra history points.
