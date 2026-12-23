@@ -327,6 +327,134 @@ fn quota_validation_and_retention() {
     assert!(quota::event(&json!({"primary":{"used_percent":"bad"}}), t, true).is_none());
 }
 #[test]
+fn weekly_only_logs_keep_the_last_five_hour_reading_but_not_in_history() {
+    let (_tmp, _, db) = fixture();
+    let t = now() - 120_000;
+    let reset = (t + 100_000) / 1000;
+    let five = json!({"used_percent":0,"window_minutes":300,"resets_at":reset});
+    let week = json!({"used_percent":71,"window_minutes":10080});
+    let mut q = quota::Quota::load(&db);
+    q.started = t;
+    let log = |delta, p: &Value, s: &Value| {
+        quota::event(
+            &json!({"limit_id":"codex","primary":p,"secondary":s}),
+            t + delta,
+            true,
+        )
+        .unwrap()
+    };
+    q.ingest(
+        &db,
+        vec![log(0, &five, &week), log(10_000, &week, &Value::Null)],
+    );
+    let mut q = quota::Quota::load(&db);
+    q.ingest(&db, vec![log(20_000, &week, &Value::Null)]);
+    let status = q.status();
+    let b = &status["buckets"][0];
+    assert_eq!(b["secondary"]["minutes"], 300.);
+    assert_eq!(b["secondary"]["usedPercent"], 0.);
+    assert_eq!(b["secondary"]["observedAt"], t);
+    assert_eq!(b["time"], t + 20_000);
+    let h = quota::history(&db, &status, "codex", 1).unwrap();
+    assert_eq!(h["points"][0]["primary"]["minutes"], 300.);
+    assert!(h["points"][1]["secondary"].is_null());
+    assert!(!h.to_string().contains("observedAt"));
+    q.ingest(&db, vec![log(110_000, &week, &Value::Null)]);
+    assert!(q.status()["buckets"][0]["secondary"].is_null());
+}
+#[test]
+fn upgrade_recovers_an_active_five_hour_reading_from_weekly_only_cache() {
+    let (_tmp, _, db) = fixture();
+    let t = now() - 90_000;
+    let mut q = quota::Quota::load(&db);
+    q.started = t;
+    q.ingest(
+        &db,
+        vec![quota::event(&json!({"limit_id":"codex",
+        "secondary":{"used_percent":10,"window_duration_mins":300,"resets_at":t/1000+800}
+    }), t, true).unwrap()],
+    );
+    let weekly = quota::event(
+        &json!({"limit_id":"codex","primary":{"used_percent":15,"window_minutes":10080}}),
+        t + 1000,
+        true,
+    )
+    .unwrap();
+    let old = json!({"version":1,"startedAt":t,"buckets":[weekly]});
+    db.execute(
+        "UPDATE meta SET value=? WHERE key='quota-history-state'",
+        [old.to_string()],
+    )
+    .unwrap();
+    let upgraded = quota::Quota::load(&db).status();
+    let short = &upgraded["buckets"][0]["secondary"];
+    assert_eq!(short["minutes"], 300.);
+    assert_eq!(short["observedAt"], t);
+}
+#[test]
+fn active_windows_before_first_launch_can_seed_the_card_without_history() {
+    let (_tmp, _, db) = fixture();
+    let mut q = quota::Quota::load(&db);
+    let t = q.started - 60_000;
+    let event = quota::event(
+        &json!({"limit_id":"codex",
+            "primary":{"used_percent":11,"window_minutes":300,"resets_at":t/1000+500},
+            "secondary":{"used_percent":4,"window_minutes":10080,"resets_at":t/1000+30}
+        }),
+        t,
+        true,
+    )
+    .unwrap();
+    q.ingest(&db, vec![event]);
+    let q = quota::Quota::load(&db);
+    let status = q.status();
+    assert_eq!(status["buckets"][0]["primary"]["minutes"], 300.);
+    assert!(status["buckets"][0]["secondary"].is_null());
+    assert_eq!(
+        quota::history(&db, &status, "codex", 1).unwrap()["points"],
+        json!([])
+    );
+}
+#[test]
+fn account_windows_merge_by_duration_and_never_copy_private_or_unrelated_fields() {
+    let t = now() - 2_000;
+    let five =
+        json!({"usedPercent":23,"windowDurationMins":300,"resetsAt":t/1000+350,"detail":"PRIVATE"});
+    let week = json!({"usedPercent":81,"windowDurationMins":10080});
+    let account = quota::account_windows(
+        &json!({
+            "rateLimits":{"limitId":"codex","primary":five,"secondary":null,"planType":"PRIVATE"},
+            "rateLimitsByLimitId":{
+                "codex":{"primary":week,"credits":{"id":"PRIVATE"}},
+                "other":{"limitId":"other","secondary":week},
+                "invalid":{"limitId":"other","primary":five}
+            },
+            "rateLimitResetCredits":{"credits":[{"id":"PRIVATE"}]}
+        }),
+        t,
+    );
+    assert_eq!(account.len(), 2);
+    assert!(!json!(account).to_string().contains("PRIVATE"));
+    let status = quota::display(&Value::Null, &account);
+    let b = &status["buckets"][0];
+    assert_eq!(b["limitId"], "codex");
+    assert_eq!(b["secondary"]["minutes"], 300.);
+    assert_eq!(
+        b["secondary"]["resetAt"].as_f64(),
+        Some((t / 1000 + 350) as f64)
+    );
+    assert_eq!(b["primary"]["minutes"], 10080.);
+    assert!(status["buckets"][1]["primary"].is_null());
+    let prior = quota::account_windows(&json!({"rateLimits":{"primary":five}}), t);
+    assert_eq!(prior[0]["limitId"], "codex");
+    let log = quota::event(&json!({"limitId":"codex","primary":week}), t + 1000, false).unwrap();
+    let status = json!({"buckets":[log]});
+    let joined = quota::display(&status, &prior);
+    assert_eq!(joined["buckets"][0]["secondary"]["observedAt"], t);
+    assert!(status["buckets"][0]["secondary"].is_null());
+    assert!(quota::account_windows(&json!({"rateLimits":{"primary":null}}), t).is_empty());
+}
+#[test]
 fn reset_count_is_authoritative_and_never_contains_credit_ids() {
     assert_eq!(
         runtime::reset_count(

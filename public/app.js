@@ -369,7 +369,7 @@ $('modelBreakdown').addEventListener('click', () => {
   $('modelsDialog').showModal();
 });
 function renderResetCredits(){
-  try { DeskResetCredits.render(data); }
+  try { DeskResetCredits.render(data,poll); }
   catch { $('resetCreditsArea').textContent=I18n.t('重置卡显示暂不可用，请刷新页面。'); }
 }
 function renderQuota(){

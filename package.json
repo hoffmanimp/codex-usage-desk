@@ -1,6 +1,6 @@
 {
   "name": "codex-usage-desk",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "description": "A local, read-only Codex usage dashboard with a native Rust backend.",
   "license": "MIT",

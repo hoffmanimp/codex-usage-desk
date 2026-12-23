@@ -9,8 +9,13 @@ fn limit(v: &Value, raw: bool) -> Value {
     let Some(used) = field("used_percent", "usedPercent") else {
         return Value::Null;
     };
-    let minutes = field("window_minutes", "minutes").filter(|v| *v > 0.);
-    let reset = field("resets_at", "resetAt").filter(|v| *v > 0. && *v < 8.64e12);
+    let minutes = field("window_minutes", "minutes")
+        .or_else(|| v["window_duration_mins"].as_f64())
+        .or_else(|| v["windowDurationMins"].as_f64())
+        .filter(|v| *v > 0.);
+    let reset = field("resets_at", "resetAt")
+        .or_else(|| v["resetsAt"].as_f64())
+        .filter(|v| *v > 0. && *v < 8.64e12);
     json!({"usedPercent":used.clamp(0.,100.),"minutes":minutes,"resetAt":reset})
 }
 pub fn event(v: &Value, at: i64, raw: bool) -> Option<Value> {
@@ -38,6 +43,150 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 fn stamp(q: &Value) -> i64 {
     q["time"].as_i64().unwrap_or_default()
+}
+
+const SLOTS: [&str; 2] = ["primary", "secondary"];
+fn observed(q: &Value, w: &Value) -> i64 {
+    w["observedAt"].as_i64().unwrap_or_else(|| stamp(q))
+}
+
+// A weekly-only update can move the week into the primary slot. Match
+// durations, never slot names. Retain the original time on a carried reading.
+fn merge_windows(current: &mut Value, other: &Value) {
+    if current["limitId"] != other["limitId"] || current["limitId"] == "unidentified" {
+        return;
+    }
+    for slot in SLOTS {
+        let source = &other[slot];
+        let Some(mins @ (300. | 10080.)) = source["minutes"].as_f64() else {
+            continue;
+        };
+        let at = observed(other, source);
+        let age = stamp(current) - at;
+        if age < 0
+            || age >= (mins as i64) * 60_000
+            || source["resetAt"]
+                .as_f64()
+                .is_some_and(|reset| reset * 1000. <= stamp(current) as f64)
+        {
+            continue;
+        }
+        let by_duration = |n| {
+            SLOTS
+                .into_iter()
+                .find(|k| current[*k]["minutes"].as_f64() == Some(n))
+        };
+        let target = by_duration(mins).or_else(|| {
+            by_duration(if mins == 300. { 10080. } else { 300. })?;
+            SLOTS.into_iter().find(|k| current[*k].is_null())
+        });
+        let Some(key) = target else { continue };
+        if !current[key].is_null() && observed(current, &current[key]) >= at {
+            continue;
+        }
+        current[key] = source.clone();
+        if age > 0 {
+            current[key]["observedAt"] = json!(at);
+        }
+    }
+}
+
+// Never turn an earlier reading into a new point on the history chart.
+fn observation(q: &Value) -> Value {
+    let mut raw = q.clone();
+    for k in SLOTS {
+        if !raw[k]["observedAt"].is_null() {
+            raw[k] = Value::Null;
+        }
+    }
+    raw
+}
+
+// Older versions cached the entire last event. On upgrade, look only at the
+// active five-hour range of this bucket's existing numeric observations.
+fn previous_short(db: &Connection, q: &Value) -> Option<Value> {
+    let id = text(&q["limitId"]);
+    if id == "unidentified"
+        || !SLOTS
+            .iter()
+            .any(|k| q[*k]["minutes"].as_f64() == Some(10080.))
+        || !SLOTS.iter().any(|k| q[*k].is_null())
+    {
+        return None;
+    }
+    let (at, data): (i64, String) = db
+        .query_row(
+            "SELECT at,data FROM quota_observations WHERE bucket=? AND at>? AND at<?
+         AND json_valid(data) AND (json_extract(data,'$.primary.minutes')=300
+         OR json_extract(data,'$.secondary.minutes')=300) ORDER BY at DESC LIMIT 1",
+            params![id, now() - 300 * 60_000, stamp(q)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok()?;
+    let raw = serde_json::from_str(&data).ok()?;
+    event(&raw, at, false)
+}
+
+// Allowlist the same numeric fields as the log path. Drop all account details,
+// credit identifiers and unrelated response fields before leaving the RPC.
+pub fn account_windows(result: &Value, at: i64) -> Vec<Value> {
+    let mut buckets = BTreeMap::new();
+    if let Some(map) = result["rateLimitsByLimitId"].as_object() {
+        for (id, v) in map.iter().take(32) {
+            if valid_id(id, 120)
+                && (v["limitId"].is_null() || v["limitId"] == *id)
+                && let Some(mut q) = event(v, at, false)
+            {
+                q["limitId"] = json!(id);
+                buckets.insert(id.clone(), q);
+            }
+        }
+    }
+    if let Some(mut single) = event(&result["rateLimits"], at, false) {
+        if result["rateLimits"]["limitId"].is_null() {
+            single["limitId"] = json!("codex");
+        }
+        buckets
+            .entry(text(&single["limitId"]).to_owned())
+            .and_modify(|q| merge_windows(q, &single))
+            .or_insert(single);
+    }
+    buckets
+        .into_values()
+        .map(|mut q| {
+            q["account"] = json!(true);
+            q
+        })
+        .collect()
+}
+
+// Manual reads live in memory only. Log history always uses the original
+// snapshot, even while the dashboard displays a newer account reading.
+pub fn display(status: &Value, account: &[Value]) -> Value {
+    let mut out = if status.is_object() {
+        status.clone()
+    } else {
+        json!({"buckets":[]})
+    };
+    let Some(buckets) = out["buckets"].as_array_mut() else {
+        return out;
+    };
+    for q in account {
+        if let Some(log) = buckets.iter_mut().find(|b| b["limitId"] == q["limitId"]) {
+            if stamp(q) >= stamp(log) {
+                let mut current = q.clone();
+                merge_windows(&mut current, log);
+                *log = current;
+            } else {
+                merge_windows(log, q);
+                log["checked"] = json!(true);
+            }
+        } else {
+            buckets.push(q.clone());
+        }
+    }
+    buckets.sort_by_key(|q| (std::cmp::Reverse(stamp(q)), q["limitId"] != "codex"));
+    out
 }
 
 pub struct Quota {
@@ -69,14 +218,29 @@ impl Quota {
                 .filter(|t| *t > 0)
                 .unwrap_or(q.started);
             for row in v["buckets"].as_array().into_iter().flatten().take(32) {
-                if let Some(v) = event(row, stamp(row), false) {
-                    q.latest.insert(text(&v["limitId"]).to_owned(), v);
+                if let Some(mut v) = event(row, stamp(row), false) {
+                    for k in SLOTS {
+                        if !v[k].is_null()
+                            && let Some(at) = row[k]["observedAt"].as_i64()
+                            && at > 0
+                            && at < stamp(row)
+                        {
+                            v[k]["observedAt"] = json!(at);
+                        }
+                    }
+                    let id = text(&v["limitId"]).to_owned();
+                    q.persisted.insert(id.clone(), observation(&v));
+                    q.latest.insert(id, v);
                 }
             }
-            q.persisted = q.latest.clone();
         } else if let Some(v) = read("quota").and_then(|x| event(&x, stamp(&x), false)) {
             q.latest.insert(text(&v["limitId"]).to_owned(), v.clone());
             q.error = q.persist(db, &[v]).is_err();
+        }
+        for v in q.latest.values_mut() {
+            if let Some(old) = previous_short(db, v) {
+                merge_windows(v, &old);
+            }
         }
         q
     }
@@ -91,16 +255,46 @@ impl Quota {
         events.sort_by_key(stamp);
         let mut pending = self.persisted.clone();
         let mut points = Vec::new();
-        for q in events {
+        let mut changed = false;
+        for mut q in events {
             let key = text(&q["limitId"]).to_string();
             let at = stamp(&q);
-            if at < self.started
-                || at > now() + 60000
-                || self.latest.get(&key).is_some_and(|old| stamp(old) >= at)
-            {
+            if at > now() + 60000 {
                 continue;
             }
+            // On first indexing, show an active window without backfilling
+            // history from sessions that predate the dashboard.
+            if at < self.started {
+                for k in SLOTS {
+                    let active = q[k]["resetAt"]
+                        .as_f64()
+                        .is_some_and(|s| s * 1000. > self.started as f64)
+                        && q[k]["minutes"]
+                            .as_f64()
+                            .is_some_and(|m| ((self.started - at) as f64) < m * 60_000.);
+                    if !active {
+                        q[k] = Value::Null;
+                    }
+                }
+                if q["primary"].is_null() && q["secondary"].is_null() {
+                    continue;
+                }
+            }
+            if let Some(old) = self.latest.get_mut(&key) {
+                if stamp(old) >= at {
+                    let before = old.clone();
+                    merge_windows(old, &q);
+                    changed |= before != *old;
+                    continue;
+                }
+                merge_windows(&mut q, old);
+            }
             self.latest.insert(key.clone(), q.clone());
+            if at < self.started {
+                changed = true;
+                continue;
+            }
+            let q = observation(&q);
             if pending
                 .get(&key)
                 .is_none_or(|old| !same(old, &q) || at - stamp(old) >= 60_000)
@@ -109,7 +303,7 @@ impl Quota {
                 points.push(q);
             }
         }
-        if !points.is_empty() {
+        if changed || !points.is_empty() {
             self.error = self.persist(db, &points).is_err();
         }
     }
@@ -127,7 +321,7 @@ impl Quota {
             }
             pending.insert(key.into(), q.clone());
         }
-        let state = json!({"version":1,"startedAt":self.started,"buckets":pending.values().collect::<Vec<_>>()});
+        let state = json!({"version":1,"startedAt":self.started,"buckets":self.latest.values().collect::<Vec<_>>()});
         tx.execute(
             "INSERT OR REPLACE INTO meta VALUES('quota-history-state',?)",
             [state.to_string()],
@@ -187,9 +381,14 @@ pub fn history(db: &Connection, status: &Value, bucket: &str, days: i64) -> Resu
         .as_array()
         .into_iter()
         .flatten()
-        .find(|q| q["limitId"] == bucket && stamp(q) > last && stamp(q) <= at)
+        .find(|q| {
+            q["limitId"] == bucket
+                && stamp(q) >= status["startedAt"].as_i64().unwrap_or(0)
+                && stamp(q) > last
+                && stamp(q) <= at
+        })
     {
-        add(q.clone());
+        add(observation(q));
     }
     Ok(
         json!({"bucket":bucket,"days":days,"from":from,"through":at,"capturedAt":at,"startedAt":status["startedAt"],

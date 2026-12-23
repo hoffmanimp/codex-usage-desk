@@ -231,6 +231,44 @@ fn local_api_enforces_origin_method_and_token_and_serves_the_ui() {
     assert_eq!(post("/api/reset-credits/refresh").status(), 202);
 }
 #[test]
+fn quota_only_events_keep_both_windows_without_creating_usage_or_extra_history() {
+    let f = Fixture::new();
+    let start = f.until(|_| true)["quotaStatus"]["startedAt"]
+        .as_i64()
+        .unwrap();
+    let five = json!({"used_percent":30,"window_minutes":300,"resets_at":start/1000+5000});
+    let week = json!({"used_percent":8,"window_minutes":10080,"resets_at":start/1000+36000});
+    let line = |at, primary: &Value, secondary: &Value| {
+        json!({"timestamp":at,"type":"event_msg",
+        "payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex",
+        "primary":primary,"secondary":secondary,"credits":{"private":"PRIVATE"}}}})
+        .to_string()
+            + "\n"
+    };
+    fs::write(
+        f.log("quota.jsonl"),
+        line(start - 1000, &five, &week) + &line(start, &week, &Value::Null),
+    )
+    .unwrap();
+    let v = f.until(|d| d["quota"]["time"] == start);
+    assert_eq!(v["quota"]["primary"]["minutes"], 10080.);
+    assert_eq!(v["quota"]["secondary"]["minutes"], 300.);
+    assert_eq!(v["quota"]["secondary"]["observedAt"], start - 1000);
+    assert_eq!(v["recent"], json!([]));
+    assert!(!v.to_string().contains("PRIVATE"));
+    let h: Value = serde_json::from_slice(
+        &f.client
+            .get(f.url("/api/quota/history?days=1&bucket=codex"))
+            .send()
+            .unwrap()
+            .bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(h["observations"], 1);
+    assert!(h["points"][0]["secondary"].is_null());
+}
+#[test]
 fn split_lines_archives_and_checkpoints_keep_one_ledger_entry() {
     let mut f = Fixture::new();
     let data = source("one");

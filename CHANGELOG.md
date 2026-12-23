@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+- Keep five-hour and weekly readings separate when a log omits a window or changes their order. Earlier readings retain their timestamps and never create extra history points.
+- Show active readings during first indexing and recover recent five-hour readings from older local indexes.
+- Added **Check quota** to the desktop card. It shares one read-only request with reset credits and indicates when a five-hour limit was unavailable.
+
 ## 0.5.1
 
 - The period selector now slides between equally sized options. Use the arrow keys, Home or End to change periods while the selector has focus.

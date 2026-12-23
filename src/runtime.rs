@@ -1,6 +1,7 @@
 use crate::{
     App,
     model::{Config, DAY, day, day_start, now, read_json, save_json, text},
+    quota,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -190,6 +191,8 @@ async fn run_history(cfg: &Config, start: i64) -> Result<Value> {
 
 #[derive(Default)]
 pub struct Credits {
+    pub windows: Vec<Value>,
+    quota_checked: Option<i64>,
     count: Option<u64>,
     updated: Option<i64>,
     attempt: i64,
@@ -240,7 +243,8 @@ impl Credits {
     }
     pub fn status(&self) -> Value {
         json!({"count":self.count,"updatedAt":self.updated,"observedAt":now(),"manualAvailableAt":if self.attempt>0{self.attempt+30000}else{0},
-            "running":self.running,"loaded":true,"error":self.error})
+            "running":self.running,"loaded":true,"error":self.error,
+            "quotaCheckedAt":self.quota_checked,"quotaReturned":!self.windows.is_empty()})
     }
     pub fn start(app: Arc<App>) -> Option<tokio::task::JoinHandle<()>> {
         {
@@ -253,13 +257,19 @@ impl Credits {
             c.error = None;
         }
         Some(tokio::spawn(async move {
-            let result = timeout(Duration::from_secs(15), query_credits(&app.cfg.home)).await;
+            let result = timeout(Duration::from_secs(15), query_account(&app.cfg.home)).await;
             let mut c = app.credits.lock().unwrap();
             c.running = false;
             match result {
-                Ok(Ok(value)) => {
-                    c.count = value;
-                    c.updated = Some(now());
+                Ok(Ok(reading)) => {
+                    c.windows = reading.windows;
+                    c.quota_checked = Some(reading.at);
+                    let Ok(count) = reading.count else {
+                        c.error = Some("invalid_response");
+                        return;
+                    };
+                    c.count = count;
+                    c.updated = Some(reading.at);
                     if save_json(
                         &app.cfg.state.join("reset-credits.json"),
                         &json!({"version":1,"count":c.count,"updatedAt":c.updated}),
@@ -300,6 +310,10 @@ fn codex() -> Option<PathBuf> {
     if let Some(p) = env::var_os("APPDATA") {
         dirs.push(PathBuf::from(p).join("npm"))
     }
+    #[cfg(windows)]
+    if let Some(p) = env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(p).join("OpenAI/Codex/bin"));
+    }
     for dir in dirs.into_iter().filter(|v| v.is_absolute()) {
         let root = dir.join("node_modules/@openai/codex");
         for base in [
@@ -320,7 +334,12 @@ fn codex() -> Option<PathBuf> {
     }
     None
 }
-async fn query_credits(home: &Path) -> Result<Option<u64>> {
+struct AccountReading {
+    at: i64,
+    windows: Vec<Value>,
+    count: Result<Option<u64>>,
+}
+async fn query_account(home: &Path) -> Result<AccountReading> {
     let mut cmd = Command::new(codex().context("client_missing")?);
     cmd.args(["app-server", "--listen", "stdio://"])
         .env("CODEX_HOME", home)
@@ -371,7 +390,12 @@ async fn query_credits(home: &Path) -> Result<Option<u64>> {
         }
         let result = v.get("result").context("invalid_response")?;
         if expected == "desk-limits" {
-            return reset_count(result);
+            let at = now();
+            return Ok(AccountReading {
+                at,
+                windows: quota::account_windows(result, at),
+                count: reset_count(result),
+            });
         }
         expected = "desk-limits";
         pipe.write_all(b"{\"method\":\"initialized\",\"params\":{}}\n{\"method\":\"account/rateLimits/read\",\"id\":\"desk-limits\"}\n").await?;

@@ -99,15 +99,14 @@ impl App {
         data["hourly"] = view.hourly.clone();
         data["nonce"] = json!(self.nonce);
         data["pricing"] = self.prices.lock().unwrap().status();
-        data["resetCredits"] = self.credits.lock().unwrap().status();
+        {
+            let c = self.credits.lock().unwrap();
+            data["resetCredits"] = c.status();
+            data["quotaStatus"] = quota::display(&view.quota, &c.windows);
+            data["quota"] = data["quotaStatus"]["buckets"][0].clone();
+        }
         data["live"] = model::speed(&view.live, ts, window);
         data["recent"] = json!(view.recent);
-        data["quota"] = view.quota["buckets"][0].clone();
-        data["quotaStatus"] = if view.quota.is_null() {
-            json!({"buckets":[]})
-        } else {
-            view.quota.clone()
-        };
         data["collector"] = stats;
         data["resources"] = self.resources.lock().unwrap().clone();
         data

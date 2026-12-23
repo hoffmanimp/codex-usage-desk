@@ -62,9 +62,9 @@ Open **Appearance**. Use **Change** under Dark background or Light background to
 | Response details | Search, sort, freeze, pagination, CSV export and inspectable cost formulas |
 | Cost estimates | Original recorded model, tier, context and price version; current prices never reprice frozen amounts |
 | Speed | Generation speed, speed including wait and whole-window throughput; missing timing never removes usage |
-| Quota | Remaining percentage, automatic reset time and observation age from local logs |
+| Quota | Remaining balance, reset time and observation age for each reported window |
 | Quota history | On-demand 24-hour, 7-day and 30-day views collected after activation, without a startup log rescan |
-| Manual reset credits | Available reset count and last query time; an account read happens only when you click Refresh |
+| Manual reset credits | Available reset count and last query time, fetched together with quota |
 
 Total tokens are input + output. Cached tokens are a subset of input; reasoning tokens are a subset of output. Costs are **API-equivalent estimates in USD**, not subscription charges or official bills. Unpriced responses remain unknown, not free.
 
@@ -72,9 +72,13 @@ The overview uses pinned `ccusage 20.0.30` snapshots. Session and response analy
 
 Fast is identified from the logged tier and priced using the corresponding model/tier rates. Missing tiers are labelled as Standard assumptions. A service downgrade that is absent from the logs cannot be verified.
 
-## Read-only reset-credit queries
+## Check the five-hour limit and reset credits
 
-The dashboard uses an installed native Codex client, starts a short-lived stdio app-server, and sends only initialization and `account/rateLimits/read`. The authoritative count is `rateLimitResetCredits.availableCount`, never the length of the detail array.
+If the quota card shows only a weekly limit, click **Check quota**. When there are multiple categories, the menu lists the windows reported for each one. If neither source reports a five-hour limit, the dashboard flags it as missing. A weekly balance cannot tell you the five-hour balance.
+
+When a log updates just one window, the card keeps the other active reading with its original timestamp. After a reset, it waits for a new reading. Initial indexing can surface still-active windows from before launch. History includes only actual log observations since activation. Manually queried windows stay in memory.
+
+Both **Check quota** and **Refresh** next to reset credits start a short-lived stdio app-server through the installed native Codex client. The dashboard sends only initialization and `account/rateLimits/read`. The reset count comes from `rateLimitResetCredits.availableCount`.
 
 - **No reset is consumed.** There is no redeem button or consumption endpoint.
 - Startup and normal polling read the local cache only.
@@ -93,9 +97,9 @@ Usage is read from `.jsonl` and `.jsonl.zst` logs under `CODEX_HOME`; original l
 | `CODEX_HOME` | `.codex` under the user home directory; logs and Codex login context |
 | `CODEX_DESK_PORT` | `48765`; listens on `127.0.0.1` only |
 | `CODEX_DESK_STATE` | `.state` under the project; override for a separate data directory |
-| `CODEX_DESK_CODEX_BIN` | Optional native Codex executable used for reset-credit queries |
+| `CODEX_DESK_CODEX_BIN` | Optional native Codex executable used for quota and reset-credit queries |
 
-Never upload `.state`, raw logs, credentials, keys or `.env` files. The release packager copies an explicit file set and checks for common secret formats and developer-specific paths. Public price checks access official OpenAI documentation; account queries occur only on a manual reset-credit refresh.
+Never upload `.state`, raw logs, credentials, keys or `.env` files. The release packager copies an explicit file set and checks for common secret formats and developer-specific paths. Public price checks access official OpenAI documentation. Only a manual quota or reset-credit check triggers an account query.
 
 The desktop-follow configuration always stays in the installation's `.state/launch.json`, independently of `CODEX_DESK_STATE`.
 

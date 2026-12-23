@@ -11,14 +11,31 @@ const DeskQuota = (() => {
   const percent = value => `${Number(value.toFixed(1))}%`;
   function age(time,now) { const n=Math.max(0,now-time);return n<60000?I18n.t('刚刚'):n<3600000?I18n.tpl`${Math.floor(n/60000)} 分钟前`:n<86400000?I18n.tpl`${Math.floor(n/3600000)} 小时前`:I18n.tpl`${Math.floor(n/86400000)} 天前`; }
   function limitView(limit,time,now) {
-    const remaining=100-limit.usedPercent, expired=limit.resetAt>0&&now>=limit.resetAt*1000;
+    const remaining=100-limit.usedPercent;
+    const expired=limit.resetAt>0?now>=limit.resetAt*1000:limit.minutes>0&&now-time>=limit.minutes*60000;
     const minutes=limit.resetAt>0?Math.max(0,Math.ceil((limit.resetAt*1000-now)/60000)):null;
     const countdown=minutes==null?null:minutes>=1440?I18n.tpl`${Math.floor(minutes/1440)} 天 ${Math.floor(minutes%1440/60)} 小时`:minutes>=60?I18n.tpl`${Math.floor(minutes/60)} 小时 ${minutes%60} 分钟`:I18n.tpl`${minutes} 分钟`;
     return {remaining:expired?null:remaining,previousRemaining:remaining,expired,stale:now-time>=GAP,
-      resetText:limit.resetAt>0?I18n.tpl`${date(limit.resetAt*1000)} 重置`:I18n.t('重置时间未记录'),countdown:expired?I18n.t('已到重置时间，等待新观测'):countdown?I18n.tpl`距重置 ${countdown}`:null};
+      resetText:limit.resetAt>0?I18n.tpl`${date(limit.resetAt*1000)} 重置`:I18n.t('重置时间未记录'),countdown:expired?(limit.resetAt>0?I18n.t('已到重置时间，等待新观测'):I18n.t('记录已过期，等待新观测')):countdown?I18n.tpl`距重置 ${countdown}`:null};
+  }
+  const windows = q => [q.primary,q.secondary].filter(Boolean).sort((a,b)=>(a.minutes??Infinity)-(b.minutes??Infinity));
+  function shortStatus(q) {
+    const limits=windows(q),short=limits.find(l=>l.minutes===300);
+    if(short||!limits.some(l=>l.minutes===10080)||limits.some(l=>!l.minutes))return '';
+    if(q.account||q.checked)return I18n.t('账户未返回 5 小时额度');
+    return I18n.t('日志未提供 5 小时额度');
+  }
+  function seriesPoints(points) {
+    // Weekly limits may switch slots when the short window is absent.
+    const durations=new Set(points.flatMap(p=>windows(p).map(w=>w.minutes)));
+    if(durations.size!==2||!durations.has(300)||!durations.has(10080))return points;
+    return points.map(p=>{
+      const limits=windows(p);
+      return {...p,primary:limits.find(w=>w.minutes===300),secondary:limits.find(w=>w.minutes===10080)};
+    });
   }
   function chart(history,width=600) {
-    const points=history.points||[];
+    const points=seriesPoints(history.points||[]);
     if(!points.length)return I18n.t('<div class="quota-empty">这个时间范围内还没有额度观测。</div>');
     const first=points[0].time,last=points.at(-1).lastAt;
     const start=first===last?first-30000:first,end=first===last?last+30000:last;
@@ -43,12 +60,12 @@ const DeskQuota = (() => {
     for(let i=0;i<ticks;i++){const t=start+(end-start)*i/(ticks-1);body+=`<text x="${x(t)}" y="190" text-anchor="${i===0?'start':i===ticks-1?'end':'middle'}">${esc(end-start<600000?clock(t):date(t))}</text>`;}
     return I18n.tpl`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="日志观测到的剩余额度，单位百分比">${body}</svg>`;
   }
-  if(typeof document==='undefined')return {limitView,windowName,chart};
+  if(typeof document==='undefined')return {limitView,windowName,chart,shortStatus,windows};
   const $=id=>document.getElementById(id);
   let initialized=false,currentData=null,chosenBucket=null,historyBucket=null,historyDays=7,historyData=null,controller=null,sequence=0;
   function init() {
     if(initialized)return;initialized=true;
-    $('quotaArea').innerHTML=I18n.t('<div class="quota-heading"><h3>额度剩余</h3><button class="text-button" id="quotaHistoryButton">变化历史 ↗</button></div><label class="sr-only" for="quotaBucket">额度类别</label><select id="quotaBucket" hidden></select><div id="quotaCurrent"></div><p class="quota-freshness" id="quotaFreshness"></p><p class="quota-warning" id="quotaWarning" hidden></p>');
+    $('quotaArea').innerHTML=I18n.t('<div class="quota-heading"><h3>额度剩余</h3><button class="text-button" id="quotaRefresh" disabled>查询额度</button><button class="text-button" id="quotaHistoryButton">变化历史 ↗</button></div><label class="sr-only" for="quotaBucket">额度类别</label><select id="quotaBucket" hidden></select><div id="quotaCurrent"></div><p class="quota-freshness" role="status" id="quotaFreshness"></p><p class="quota-warning" id="quotaWarning" hidden></p>');
     $('quotaBucket').addEventListener('change',()=>{chosenBucket=$('quotaBucket').value;render(currentData);});
     $('quotaHistoryButton').addEventListener('click',()=>{historyBucket=$('quotaBucket').value;historyData=null;$('quotaDialog').showModal();loadHistory();});
     $('closeQuotaDialog').addEventListener('click',()=>$('quotaDialog').close());
@@ -62,27 +79,35 @@ const DeskQuota = (() => {
     let buckets=data.quotaStatus?.buckets||[data.quota].filter(Boolean);
     const newestKnown=Math.max(0,...buckets.filter(q=>q.limitId!=='unidentified').map(q=>q.time));
     buckets=buckets.filter(q=>q.limitId!=='unidentified'||q.time>=newestKnown);
-    if(!buckets.length){$('quotaCurrent').innerHTML=I18n.t('<p class="quota-empty">尚未收到额度观测</p>');$('quotaFreshness').textContent=I18n.t('额度由本机日志更新');$('quotaHistoryButton').disabled=true;return;}
+    const noAccountWindows=data.resetCredits?.quotaCheckedAt&&!data.resetCredits.quotaReturned;
+    if(!buckets.length){
+      $('quotaBucket').hidden=true;
+      $('quotaCurrent').innerHTML=I18n.t('<p class="quota-empty">尚未收到额度观测</p>');
+      $('quotaFreshness').textContent=noAccountWindows?I18n.t('账户未返回额度数据'):I18n.t('等待新日志，或点击查询额度');
+      $('quotaHistoryButton').disabled=true;return;
+    }
     const q=buckets.find(q=>q.limitId===(chosenBucket||data.quota?.limitId))||buckets[0];
-    const options=buckets.map(q=>`<option value="${esc(q.limitId)}">${esc(bucketName(q))}</option>`).join('');
+    const options=buckets.map(q=>`<option value="${esc(q.limitId)}">${esc(bucketName(q))} · ${esc(windows(q).map(l=>windowName(l.minutes)).join(' / '))}</option>`).join('');
     if($('quotaBucket').innerHTML!==options)$('quotaBucket').innerHTML=options;
     $('quotaBucket').value=q.limitId;$('quotaBucket').hidden=buckets.length<2;
     $('quotaHistoryButton').disabled=false;
-    $('quotaCurrent').innerHTML=[q.primary,q.secondary].filter(Boolean).map(l=>{
-      const v=limitView(l,q.time,data.now);
-      return I18n.tpl`<div class="quota-window${v.expired?' quota-expired':''}"><div class="quota-line"><span>${esc(windowName(l.minutes))}</span><strong>${v.remaining==null?I18n.t('待更新'):percent(v.remaining)}</strong></div><div class="quota-bar" aria-hidden="true"><i style="width:${v.previousRemaining}%"></i></div><div class="quota-reset"><span title="北京时间">${esc(v.resetText)}</span>${v.expired?I18n.tpl`<span>上次剩余 ${percent(v.previousRemaining)}</span>`:''}</div>${v.countdown?`<div class="quota-countdown">${esc(v.countdown)}</div>`:''}</div>`;
+    $('quotaCurrent').innerHTML=windows(q).map(l=>{
+      const at=l.observedAt??q.time,v=limitView(l,at,data.now);
+      const previous=l.observedAt?I18n.tpl`<div class="quota-previous">上次记录 · ${date(at)}</div>`:'';
+      return I18n.tpl`<div class="quota-window${v.expired?' quota-expired':''}"><div class="quota-line"><span>${esc(windowName(l.minutes))}</span><strong>${v.remaining==null?I18n.t('待更新'):percent(v.remaining)}</strong></div><div class="quota-bar" aria-hidden="true"><i style="width:${v.previousRemaining}%"></i></div><div class="quota-reset"><span title="北京时间">${esc(v.resetText)}</span>${v.expired?I18n.tpl`<span>上次剩余 ${percent(v.previousRemaining)}</span>`:''}</div>${v.countdown?`<div class="quota-countdown">${esc(v.countdown)}</div>`:''}${previous}</div>`;
     }).join('');
-    $('quotaFreshness').textContent=I18n.tpl`${bucketName(q)} · ${age(q.time,data.now)}观测${data.collector?.paused?I18n.t(' · 采集已暂停'):data.now-q.time>=GAP?I18n.t(' · 较久未更新'):''}`;
-    $('quotaFreshness').title=I18n.tpl`观测时间 ${date(q.time)}（北京时间）；仅表示日志最近收到的额度`;
+    const recent=q.account?I18n.tpl`账户查询 · ${age(q.time,data.now)}`:I18n.tpl`${age(q.time,data.now)}观测`;
+    const state=data.collector?.paused?I18n.t('采集已暂停'):data.now-q.time>=GAP?I18n.t('较久未更新'):'';
+    $('quotaFreshness').textContent=[bucketName(q),recent,state,noAccountWindows?I18n.t('账户未返回额度数据'):shortStatus(q)].filter(Boolean).join(' · ');
+    $('quotaFreshness').title=I18n.tpl`观测时间 ${date(q.time)}（北京时间）`;
     $('quotaWarning').hidden=!data.quotaStatus?.error;
     $('quotaWarning').textContent=data.quotaStatus?.error?I18n.t('额度历史暂不可用，当前观测及用量采集继续更新。'):'';
   }
   function drawHistory() {
     if(!historyData)return;
-    const h=historyData,points=h.points;
+    const h=historyData,points=seriesPoints(h.points);
     $('quotaHistoryChart').innerHTML=chart(h,Math.max(300,$('quotaHistoryChart').clientWidth));
-    const latest=points.at(-1);
-    $('quotaHistoryLegend').innerHTML=['primary','secondary'].filter(k=>points.some(p=>p[k])).map(k=>I18n.tpl`<span><i class="quota-dot quota-${k}"></i>${esc(windowName(latest?.[k]?.minutes))}窗口</span>`).join('');
+    $('quotaHistoryLegend').innerHTML=['primary','secondary'].filter(k=>points.some(p=>p[k])).map(k=>I18n.tpl`<span><i class="quota-dot quota-${k}"></i>${esc(windowName(points.findLast(p=>p[k])[k].minutes))}窗口</span>`).join('');
     $('quotaHistoryCaption').textContent=I18n.tpl`记录始于 ${date(h.startedAt)} · 本次读取 ${date(h.capturedAt)} · 未回填旧日志${h.truncated?I18n.t(' · 仅显示最近 2,000 段观测'):''}`;
     $('quotaHistoryRecent').innerHTML=points.slice(-6).reverse().map(p=>`<li><time>${esc(date(p.time))}</time><span>${['primary','secondary'].filter(k=>p[k]).map(k=>`${windowName(p[k].minutes)} ${percent(100-p[k].usedPercent)}`).join(' · ')}</span></li>`).join('');
   }
