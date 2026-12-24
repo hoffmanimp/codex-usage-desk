@@ -58,13 +58,19 @@ function notices() {
       }
       continue;
     }
+    // Both crates use the workspace license at leexgone/uiautomation-rs 56173c2ef461.
+    if (['uiautomation@0.25.3','uiautomation_derive@0.7.11'].includes(p.name+'@'+p.version)) {
+      sections.push('==== '+p.name+' '+p.version+' (Apache-2.0, see uiautomation-rs below)');
+      continue;
+    }
     const files = fs.readdirSync(base,{withFileTypes:true})
       .filter(f=>f.isFile() && /^(LICEN[CS]E|COPYING|NOTICE)/i.test(f.name)).map(f=>f.name).sort();
     if (!files.length) throw Error('Missing license for '+p.name);
     sections.push('==== '+p.name+' '+p.version+' ('+p.license+') ====');
     for (const file of files) sections.push(fs.readFileSync(path.join(base,file),'utf8').trim());
   }
-  sections.push('==== webview2-rs',read('scripts/licenses/webview2-rs-LICENSE.txt').toString(),
+  sections.push('==== uiautomation-rs',read('scripts/licenses/uiautomation-LICENSE.txt').toString(),
+    '==== webview2-rs',read('scripts/licenses/webview2-rs-LICENSE.txt').toString(),
     '==== Microsoft.Web.WebView2 1.0.3800.47 (WebView2LoaderStatic)',
     read('scripts/licenses/webview2-sdk-LICENSE.txt').toString(),read('scripts/licenses/webview2-sdk-NOTICE.txt').toString());
   return Buffer.from(sections.join('\n\n')+'\n');

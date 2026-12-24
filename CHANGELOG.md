@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Switch between Codex, Pi, DeepSeek Harness and Claude Code. Each mode keeps its own usage index, speed samples, quota history and costs.
+- Add a 90-day view for the new modes, including compressed DeepSeek Harness sessions and Claude Code message deduplication.
+- Show weekly and five-hour quota remaining next to Weather on compatible Windows 11 taskbars. The transparent overlay follows the selected mode and Windows theme, hides missing or expired limits and stays visible when minimized.
+- Accept optional numeric quota observations from a status line without changing agent settings.
+- Include cache writes in per-model cache hit rates and distinguish missing costs from partial coverage.
+
 ## 0.6.0
 
 - The Windows app opens in its own WebView2 window. Launch the executable again to restore it, including when the service was started by the Codex follower.

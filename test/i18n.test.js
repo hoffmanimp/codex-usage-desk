@@ -10,7 +10,7 @@ const english=require('../public/locales/en');
 const en=create('en'),zh=create('zh'),han=/[\u3400-\u9fff]/;
 
 test('English covers authored UI literals and template fragments without translating interpolated user content',()=>{
-  const files=['app','sessions','quota','reset-credits','requests','appearance','meaning','series','navigation'];let messages=0;
+  const files=['app','modes','sessions','quota','reset-credits','requests','appearance','meaning','series','navigation'];let messages=0;
   for(const file of files){
     const code=fs.readFileSync(path.join(__dirname,'../public',file+'.js'),'utf8');
     const ast=acorn.parse(code,{ecmaVersion:'latest'});

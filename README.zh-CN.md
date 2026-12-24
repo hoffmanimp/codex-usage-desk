@@ -2,11 +2,11 @@
 
 [English](README.md) · **中文**
 
-一个本地运行、只读的 Codex 用量面板。支持中英文界面、响应速度、会话及子代理合计、历史版本费用、额度变化和手动重置卡次数查询。
+本地只读面板，支持 Codex、Pi、DeepSeek Harness 和 Claude Code。可分别查看用量、响应速度、会话和模型分布，也可以在 Windows 任务栏查看当前模式的剩余额度。
 
 ## 快速开始
 
-Windows x64 发行包内含 Rust 主程序、界面资源和固定版本的 ccusage。独立窗口使用 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，统计来自本机 Codex 日志。无需启动 Chrome、安装 Node.js 或 Rust，也无需另建 API 密钥。
+Windows x64 发行包内含 Rust 主程序、界面资源和固定版本的 ccusage。独立窗口使用 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，统计来自本机保存的会话日志。无需启动 Chrome、安装 Node.js 或 Rust，也无需另建 API 密钥。
 
 1. 从 [GitHub Releases](https://github.com/hoffmanimp/codex-usage-desk/releases/latest) 下载文件名以 `windows-x64.zip` 结尾的压缩包。将整个文件夹解压到可写的长期目录。
 2. 双击 **`codex-usage-desk.exe`** 或 `start.cmd` 打开独立窗口。再次启动会唤回原窗口。请保留同目录下的 `bin` 文件夹。
@@ -38,6 +38,33 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode manual
 跟随模式默认关闭，必须在设置向导中主动选择。它不改 Codex 安装或账户设置，不监视对话内容，也不会把 `app-server`、命令行或重置卡查询进程当成桌面启动。手动停止面板后，同一次 Codex 运行期间不会反复拉起；关闭 Codex 不会强行停止面板。
 
 默认识别 Microsoft Store 的 `OpenAI.Codex` 桌面应用（进程名可能为 ChatGPT）。其他安装方式可用 `-CodexPath "完整主程序路径.exe"` 指定桌面程序。安装目录移动后，请在新目录重新运行设置；先在旧目录选择手动模式可以移除旧的启动入口。
+
+## 切换智能体
+
+点左上角月亮旁的名称切换模式。面板会记住选择，切换后重新载入对应的总览、任务、近期速度、响应和额度。每种模式单独索引和去重，日期选择、暂停状态、速度样本和额度历史彼此独立。语言、外观和任务栏开关共用。
+
+| 模式 | 默认日志目录 | 可设置的根目录 |
+| --- | --- | --- |
+| Codex | `~/.codex/sessions`、`~/.codex/archived_sessions` | `CODEX_HOME` |
+| Pi | `~/.pi/agent/sessions` | `PI_CODING_AGENT_DIR` |
+| DeepSeek Harness（`dsh`） | `~/.dsh/sessions` | `DSH_HOME` |
+| Claude Code | `~/.claude/projects` | `CLAUDE_CONFIG_DIR` |
+
+后三种模式首次打开时读取最近 90 天的 JSONL 会话，也支持 Zstandard 压缩文件。较早的活动可以在 **近 90 天** 查看。索引位于 `.state/agents/<模式>/timing.sqlite`，接口通过 `?mode=pi`、`?mode=dsh` 或 `?mode=claude` 选择，省略时使用 Codex。更换 `CODEX_DESK_STATE` 时，所有模式一起使用新的数据目录。
+
+- 输入包含普通输入、缓存读取和缓存写入。推理是输出的一部分。Claude Code 同一会话中重复上报的消息按消息 ID 合并。
+- 含等待的速度使用已记录的请求用时，生成速度还需要流式计时。DeepSeek Harness 可使用匹配步骤和首个输出事件。缺少计时的响应仍计入用量。
+- 新模式仅累计各自日志中记录的美元费用。下文的 ccusage 快照、历史 API 单价、账户查询和重置卡只适用于 Codex。
+
+## 天气右侧的额度条
+
+Windows 11 独立窗口默认在主任务栏天气与开始按钮之间显示可穿透点击的浮层，依次显示周额度和 5 小时额度的**剩余百分比**。最小化后继续显示，关闭面板时一起退出。关闭天气、空间不足或无法定位时会自动隐藏。可在顶部的采集状态菜单中关闭 **任务栏显示剩余额度**。浏览器和纯后台模式不创建额度条。
+
+额度条跟随 Windows 系统明暗主题。只有周额度时只显示周额度，缺失或过期的窗口会自动隐藏。两个窗口都没有有效数据时，整条隐藏。已用完的额度仍显示 `0%`。面板不会根据 Token 数推算订阅限额。Pi、DeepSeek Harness 和 Claude Code 只读取该模式明确提供的限额。对于仅记录用量的客户端，两个值都可能为空。
+
+Claude Code 用户可以选择把 [状态栏](https://code.claude.com/docs/en/statusline) 的 JSON 通过标准输入交给 `"安装目录/codex-usage-desk.exe" --statusline claude`。请使用实际的完整路径。已有状态栏脚本可将同一份输入转交此命令并忽略其输出，保留原显示。面板不会修改客户端设置。
+
+该命令输出剩余百分比，只把 `rate_limits.five_hour` 与 `rate_limits.seven_day` 中的 `used_percentage` 和 `resets_at`（Unix 秒）保存到 `.state/agents/claude/quota.json`。Pi 或 DeepSeek Harness 的扩展也可传递同样格式的标准输入，将参数换成 `pi` 或 `dsh`。若使用自定义状态目录，请让命令和面板共用此目录。
 
 ## 桌面总览
 

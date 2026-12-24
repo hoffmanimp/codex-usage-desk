@@ -1,6 +1,6 @@
 [package]
 name = "codex-usage-desk"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -24,10 +24,12 @@ uuid = { version = "1", features = ["v4"] }
 zstd = "0.13"
 
 [target.'cfg(windows)'.dependencies]
+uiautomation = { version = "0.25.3", default-features = false, features = ["input"] }
 open = { version = "5.4", features = ["shellexecute-on-windows"] }
 rfd = { version = "0.18", default-features = false }
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.58", default-features = false }
+winsafe = { version = "0.0.29", features = ["user", "advapi"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1.34", default-features = false }

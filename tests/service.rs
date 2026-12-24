@@ -45,6 +45,9 @@ impl Fixture {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_codex-usage-desk"));
         cmd.arg("--server")
             .env("CODEX_HOME", dir.path().join("home"))
+            .env("PI_CODING_AGENT_DIR", dir.path().join("pi"))
+            .env("DSH_HOME", dir.path().join("dsh"))
+            .env("CLAUDE_CONFIG_DIR", dir.path().join("claude"))
             .env("CODEX_DESK_STATE", dir.path().join("state"))
             .env("CODEX_DESK_PORT", port.to_string())
             .env("CODEX_DESK_CODEX_BIN", dir.path().join("nonexistent"))
@@ -259,11 +262,28 @@ fn closing_the_only_window_stops_the_attached_service() {
     };
     let window = |close: bool| {
         let script = r#"
-            $app = Get-Process -Id ([int]$env:DESK_TEST_PID) -ErrorAction Stop
+            # The quota meter may be first in Z order. Match both class and
+            # PID so the test never closes a different dashboard.
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DeskWindow {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+}
+'@
+            $zero = [IntPtr]::Zero
             for ($n = 0; $n -lt 150; $n++) {
-                $app.Refresh()
-                if ($app.MainWindowTitle -eq 'Codex Usage Desk' -and (Test-Path -LiteralPath $env:DESK_TEST_PROFILE)) {
-                    if ($env:DESK_TEST_CLOSE -eq 'true' -and -not $app.CloseMainWindow()) { exit 2 }
+                $h = $zero
+                while (($h = [DeskWindow]::FindWindowEx($zero,$h,'CodexUsageDeskWindow','Codex Usage Desk')) -ne $zero) {
+                    [uint32]$owner = 0
+                    [void][DeskWindow]::GetWindowThreadProcessId($h,[ref]$owner)
+                    if ($owner -ne [uint32]$env:DESK_TEST_PID -or -not (Test-Path -LiteralPath $env:DESK_TEST_PROFILE)) { continue }
+                    if ($env:DESK_TEST_CLOSE -eq 'true' -and -not [DeskWindow]::PostMessage($h,16,$zero,$zero)) { exit 2 }
                     exit 0
                 }
                 Start-Sleep -Milliseconds 100
@@ -391,4 +411,183 @@ fn split_lines_archives_and_checkpoints_keep_one_ledger_entry() {
             .unwrap(),
         2
     );
+}
+
+#[test]
+fn switching_agents_isolates_ledgers_sessions_quotas_and_account_actions() {
+    let mut f = Fixture::new();
+    let t = chrono::Utc::now().timestamp_millis() - 60000;
+    let data = |f: &Fixture, url: &str| -> Value {
+        let response = f.client.get(f.url(url)).send().unwrap();
+        assert!(response.status().is_success());
+        serde_json::from_slice(&response.bytes().unwrap()).unwrap()
+    };
+    let line = |v: Value| v.to_string() + "\n";
+    let header = line(json!({"type":"session","id":"same","cwd":"C:/PRIVATE/folder"}));
+    let pi = header.clone()
+        + &line(json!({"type":"message","id":"a","timestamp":t,
+        "message":{"role":"assistant","model":"pi-model","responseId":"shared","durationMs":1000,"content":"PRIVATE",
+            "usage":{"input":11,"cacheRead":3,"cacheWrite":2,"output":4,"reasoning":1,"cost":{"total":0.125}}}}));
+    let dsh = header
+        + &line(json!({"type":"step/start","data":{"turn":1,"step":1},"time":t-3000}))
+        + &line(
+            json!({"type":"assistant/message","time":t,"data":{"turn":1,"step":1,
+            "message":{"id":"shared","source":{"model":"dsh-model"},"content":"PRIVATE"},"stream":[{"time":t-2000}],
+            "usage":{"inputTokens":12,"cacheReadTokens":8,"cacheWriteTokens":2,"outputTokens":10,"totalTokens":32}}}),
+        );
+    let claude = |n| {
+        line(
+            json!({"type":"assistant","sessionId":"same","requestId":"req","timestamp":t,
+        "message":{"role":"assistant","model":"claude-model","id":"shared","content":"PRIVATE",
+        "usage":{"input_tokens":10,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":n}}}),
+        )
+    };
+    for dir in [
+        "pi/sessions/project",
+        "dsh/sessions/dir/thread",
+        "claude/projects/project",
+    ] {
+        fs::create_dir_all(f.state().join(dir)).unwrap();
+    }
+    fs::write(
+        f.state().join("pi/sessions/project/task.jsonl"),
+        pi.clone() + &pi,
+    )
+    .unwrap();
+    fs::write(
+        f.state()
+            .join("dsh/sessions/dir/thread/session.v4.jsonl.zstd"),
+        zstd::encode_all(dsh.as_bytes(), 1).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        f.state().join("claude/projects/project/thread.jsonl"),
+        claude(1) + &claude(9) + &claude(9),
+    )
+    .unwrap();
+    let mut status = Command::new(env!("CARGO_BIN_EXE_codex-usage-desk"));
+    status
+        .args(["--statusline", "claude"])
+        .env("CODEX_DESK_STATE", f.state().join("state"))
+        .env("CLAUDE_CONFIG_DIR", f.state().join("claude"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    let mut pipe = status.spawn().unwrap();
+    writeln!(
+        pipe.stdin.take().unwrap(),
+        "{}",
+        json!({"session_id":"PRIVATE","rate_limits":{
+        "five_hour":{"used_percentage":100,"resets_at":t/1000+1200},
+        "seven_day":{"used_percentage":30,"resets_at":t/1000+4000}}})
+    )
+    .unwrap();
+    let result = pipe.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).contains("5h 0%"));
+    let snapshot = fs::read_to_string(f.state().join("state/agents/claude/quota.json")).unwrap();
+    assert!(!snapshot.contains("PRIVATE"));
+    let root = data(&f, "/api/data");
+    assert_eq!(root["mode"], "codex");
+    assert_eq!(root["recent"], json!([]));
+    for (mode, tokens) in [("pi", 20), ("dsh", 32), ("claude", 24)] {
+        let start = Instant::now();
+        let v = loop {
+            let v = data(&f, &format!("/api/data?mode={mode}&days=90&periods=all"));
+            if v["collector"]["sourceReady"] == true {
+                break v;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(v["mode"], mode);
+        assert_eq!(v["recent"].as_array().unwrap().len(), 1);
+        assert!(!v.to_string().contains("PRIVATE"));
+        assert_eq!(v["history"]["total"]["tokens"], tokens);
+        let h = &v["history"];
+        assert_eq!(h["total"]["written"], h["models"][0]["written"]);
+        assert_eq!(h["total"]["cached"], h["models"][0]["cached"]);
+        assert_eq!(h["total"]["written"], if mode == "claude" { 3 } else { 2 });
+        assert_eq!(v["recent"][0]["model"], format!("{mode}-model"));
+        if mode == "pi" {
+            assert_eq!(v["versionedCost"]["amount"], 0.125);
+            assert!(v["recent"][0]["stream"].is_null());
+            assert_eq!(v["recent"][0]["duration"], 1000);
+        } else {
+            assert!(v["versionedCost"]["amount"].is_null());
+        }
+        if mode == "dsh" {
+            assert_eq!(v["recent"][0]["duration"], 3000);
+            assert_eq!(v["recent"][0]["stream"], 2000);
+        }
+        if mode == "claude" {
+            assert_eq!(v["quota"]["primary"]["usedPercent"], 100.);
+            assert_eq!(v["quota"]["secondary"]["minutes"], 10080.);
+        } else {
+            assert!(v["quota"].is_null());
+        }
+        let list = data(&f, &format!("/api/sessions?mode={mode}&days=90"));
+        assert_eq!(list["records"], 1);
+        assert_eq!(list["rows"][0]["tokens"], tokens);
+        let detail = data(
+            &f,
+            &format!("/api/sessions/detail?mode={mode}&days=90&id=same"),
+        );
+        assert_eq!(detail["session"]["tokens"], tokens);
+        for action in ["reset-credits/refresh", "pricing/check"] {
+            assert_eq!(
+                f.client
+                    .post(f.url(&format!("/api/{action}?mode={mode}")))
+                    .header("x-desk-token", v["nonce"].as_str().unwrap())
+                    .send()
+                    .unwrap()
+                    .status(),
+                403
+            );
+        }
+    }
+    assert_eq!(
+        f.client
+            .get(f.url("/api/data?mode=../bad"))
+            .send()
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(data(&f, "/api/data")["recent"], json!([]));
+    for pause in [true, false] {
+        assert!(
+            f.client
+                .post(f.url(&format!("/api/pause?value={pause}&mode=pi")))
+                .header("x-desk-token", root["nonce"].as_str().unwrap())
+                .send()
+                .unwrap()
+                .status()
+                .is_success()
+        );
+        assert_eq!(data(&f, "/api/data?mode=pi")["collector"]["paused"], pause);
+        assert_eq!(data(&f, "/api/data?mode=dsh")["collector"]["paused"], false);
+        assert_eq!(data(&f, "/api/data")["collector"]["paused"], false);
+    }
+    f.stop();
+    for mode in ["pi", "dsh", "claude"] {
+        let db = Connection::open(
+            f.state()
+                .join("state/agents")
+                .join(mode)
+                .join("timing.sqlite"),
+        )
+        .unwrap();
+        let count: i64 = db
+            .query_row("SELECT COUNT(*) FROM responses", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        let leaked: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE state LIKE '%PRIVATE%' OR path LIKE '%PRIVATE%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(leaked, 0);
+    }
 }

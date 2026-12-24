@@ -1,5 +1,9 @@
 //! Windows host for the same loopback dashboard used by --server.
-use crate::{App, Config, VERSION, model::read_json};
+use crate::{
+    App, Config, VERSION,
+    model::read_json,
+    taskbar::{Meter, Settings},
+};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::{
@@ -88,6 +92,7 @@ pub async fn session(app: Arc<App>, show: bool) {
 
 enum WindowAction {
     Theme(Theme),
+    Meter(Settings),
     Close,
 }
 
@@ -167,7 +172,10 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
                 "dark" => WindowAction::Theme(Theme::Dark),
                 "light" => WindowAction::Theme(Theme::Light),
                 "close" => WindowAction::Close,
-                _ => return,
+                other => match Settings::from_message(other) {
+                    Some(s)=>WindowAction::Meter(s),
+                    None=>return,
+                },
             };
             let _ = proxy.send_event(action);
         })
@@ -176,15 +184,35 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
     window.set_visible(true);
     let _ = webview.focus();
     let mut next = Instant::now();
-    events.run_return(|event, _, flow| {
+    let mut meter: Option<Meter> = None;
+    events.run_return(|event, target, flow| {
         match event {
             Event::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested | WindowEvent::Destroyed,
                 ..
-            }
-            | Event::UserEvent(WindowAction::Close) => {
+            } if window_id == window.id() => {
                 *flow = ControlFlow::Exit;
                 return;
+            }
+            Event::UserEvent(WindowAction::Close) => {
+                *flow = ControlFlow::Exit;
+                return;
+            }
+            Event::UserEvent(WindowAction::Meter(settings)) => {
+                if !settings.enabled {
+                    meter = None;
+                } else if let Ok(source) = app.sources.get(&app, settings.mode) {
+                    if let Some(m) = &mut meter {
+                        m.update(source, settings)
+                    } else {
+                        meter = Meter::create(target, &webview, source, settings)
+                            .inspect_err(|e| eprintln!("Taskbar meter unavailable: {e}"))
+                            .ok();
+                    }
+                } else {
+                    meter = None;
+                }
             }
             Event::UserEvent(WindowAction::Theme(theme)) => window.set_theme(Some(theme)),
             _ => {}
@@ -201,11 +229,15 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
                 window.set_focus();
                 let _ = webview.focus();
             }
+            if let Some(m) = &mut meter {
+                m.tick();
+            }
             next = Instant::now() + TICK;
         }
         *flow = ControlFlow::WaitUntil(next);
     });
     // WebView2 must release its controller before its parent window is destroyed.
+    drop(meter);
     drop(webview);
     Ok(())
 }

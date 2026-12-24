@@ -509,6 +509,9 @@ pub fn explain(c: &Value, versions: &Versions) -> Value {
     let Some(amount) = c["amount"].as_f64() else {
         return unavailable(c["reason"].as_str().unwrap_or("pricing_pending"));
     };
+    if c["source"] == "agent" {
+        return unavailable("reported_cost");
+    }
     let Some(v) = versions.iter().find(|v| v["id"] == c["versionId"]) else {
         return unavailable("breakdown_version_missing");
     };

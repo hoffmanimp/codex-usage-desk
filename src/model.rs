@@ -297,6 +297,7 @@ pub fn overview(
                 for (dest, source) in [
                     ("input", "inputTokens"),
                     ("cached", "cacheReadTokens"),
+                    ("written", "cacheCreationTokens"),
                     ("output", "outputTokens"),
                     ("tokens", "totalTokens"),
                 ] {

@@ -2,11 +2,11 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A local, read-only dashboard for Codex token usage, response speed, conversation totals, versioned cost estimates, quota observations and available manual reset credits.
+A local, read-only dashboard for Codex, Pi, DeepSeek Harness and Claude Code. Switch between separate usage, task and speed reports and see the selected agent’s remaining quota beside the Windows weather button.
 
 ## Quick start
 
-The Windows x64 package includes the Rust application, embedded interface and a pinned ccusage executable. It uses local Codex logs and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). You can run the package without Chrome, Node.js, Rust or an API key.
+The Windows x64 package includes the Rust application, embedded interface and a pinned ccusage executable. It uses local session logs and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). You can run the package without Chrome, Node.js, Rust or an API key.
 
 1. Download the file ending in `windows-x64.zip` from [GitHub Releases](https://github.com/hoffmanimp/codex-usage-desk/releases/latest). Extract the full folder to a writable location.
 2. Double-click **`codex-usage-desk.exe`** or `start.cmd` to open the standalone window. Opening it again restores the same window. Keep the `bin` directory alongside the application.
@@ -38,6 +38,33 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode manual
 Launch with Codex is off by default and requires an explicit choice. It does not change Codex settings or inspect conversations. App-server, CLI and reset-credit query processes do not trigger it. A manual dashboard stop is respected until Codex Desktop is opened again; closing Codex does not forcibly stop the dashboard.
 
 The default detector recognizes the Microsoft Store `OpenAI.Codex` desktop application, whose process may be named ChatGPT. For another installation type, pass `-CodexPath "full-path-to-desktop-app.exe"`. If you move the installation, run setup from its new location; selecting manual mode in the old folder first removes its startup entry.
+
+## Switch agents
+
+Select the agent name next to the moon in the top left. The app remembers your choice and opens the selected agent’s overview, tasks, speed, response list and quota history. Each mode has its own usage index, deduplication, period selection, pause state and speed samples. Language, appearance and the taskbar switch are shared.
+
+| Mode | Default log directory | Optional root override |
+| --- | --- | --- |
+| Codex | `~/.codex/sessions`, `~/.codex/archived_sessions` | `CODEX_HOME` |
+| Pi | `~/.pi/agent/sessions` | `PI_CODING_AGENT_DIR` |
+| DeepSeek Harness (`dsh`) | `~/.dsh/sessions` | `DSH_HOME` |
+| Claude Code | `~/.claude/projects` | `CLAUDE_CONFIG_DIR` |
+
+Pi, DeepSeek Harness and Claude Code index the last 90 days of JSONL sessions on first use, including Zstandard archives. Select **Last 90 days** to see older activity. Each index lives at `.state/agents/<mode>/timing.sqlite`. Local API requests can specify `?mode=pi`, `?mode=dsh` or `?mode=claude`. The default is Codex. The `CODEX_DESK_STATE` override applies to all modes.
+
+- Input includes uncached, cache-read and cache-write tokens. Output includes reasoning. Repeated Claude Code messages with the same session and message ID count once.
+- Effective speed requires elapsed time. Generation speed also requires a streaming interval. The DeepSeek Harness reader matches step and first-output timestamps. Responses without timings still count toward usage.
+- The three new modes use USD costs reported by their own logs. The ccusage snapshots, historical API pricing, account checks and reset credits described below apply only to Codex.
+
+## Taskbar quota
+
+The Windows 11 desktop app shows a click-through overlay in the space between Weather and Start on the primary taskbar. It shows **percent remaining** for the week and five hours, in that order. The overlay stays visible when minimized and closes with the app. It hides if Weather is off, the space is too narrow or the taskbar cannot be located. To turn it off, open the collection status menu and clear **Show quota on taskbar**. Browser and server-only modes do not create an overlay.
+
+The overlay follows the Windows system theme. It hides missing and expired windows, and disappears if neither reading is valid. An exhausted window still shows `0%`. Quotas come from the selected agent’s explicit observations. Both may be absent when logs contain only token counts.
+
+Claude Code users can optionally pipe the [status line](https://code.claude.com/docs/en/statusline) JSON into `"path/to/codex-usage-desk.exe" --statusline claude`. Use the full installation path. If you already use a status line, forward the same input from that script and discard the command’s output to preserve its display. The dashboard leaves client settings unchanged.
+
+The command prints remaining percentages and saves only the numeric `used_percentage` and `resets_at` (Unix seconds) fields of `rate_limits.five_hour` and `rate_limits.seven_day` to `.state/agents/claude/quota.json`. Pi and DeepSeek Harness extensions can forward the same format using `--statusline pi` or `--statusline dsh`. If you override the state directory, use the same override for the command and the dashboard.
 
 ## Desktop overview
 

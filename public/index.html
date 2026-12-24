@@ -3,13 +3,38 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title data-i18n="Codex 用量工作台">Codex 用量工作台</title><meta name="description" content="本地查看 Codex token、缓存、费用估算与模型输出速度。" data-i18n-content="本地查看 Codex token、缓存、费用估算与模型输出速度。">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><link rel="stylesheet" href="/clarity.css"><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/series.js" defer></script><script src="/app.js" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/modes.js" defer></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><link rel="stylesheet" href="/clarity.css"><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/series.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body>
 
 <header class="topbar">
   <div class="wrap topbar-inner">
-    <a class="brand" href="#overview" aria-label="Codex 用量工作台首页" data-i18n-aria-label="Codex 用量工作台首页"><svg class="brand-mark" viewBox="0 0 32 32" width="38" height="38" aria-hidden="true"><path class="logo-moon" d="M21 3C12 1 4 7 4 16C4 25 13 31 22 28C26 27 29 24 30 20C24 24 17 22 14 17C11 12 14 6 21 3Z"/><path class="logo-star" d="m25 2 1.7 4.3L31 8l-4.3 1.7L25 14l-1.7-4.3L19 8l4.3-1.7Z"/><path class="logo-ticks" d="M19 17v2m4-4v4m4-2v2"/></svg><span>Codex</span></a>
+    <div class="brand">
+      <button type="button" id="agentMode" aria-haspopup="menu" aria-expanded="false" aria-controls="agentMenu" aria-labelledby="agentHeading agentName">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="38" height="38" aria-hidden="true"><path class="logo-moon" d="M21 3C12 1 4 7 4 16C4 25 13 31 22 28C26 27 29 24 30 20C24 24 17 22 14 17C11 12 14 6 21 3Z"/><path class="logo-star" d="m25 2 1.7 4.3L31 8l-4.3 1.7L25 14l-1.7-4.3L19 8l4.3-1.7Z"/><path class="logo-ticks" d="M19 17v2m4-4v4m4-2v2"/></svg>
+        <span id="agentName">Codex</span>
+        <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="agentMenu" class="agent-menu" role="menu" aria-labelledby="agentHeading" hidden>
+        <div id="agentHeading" role="presentation" data-i18n="切换智能体">切换智能体</div>
+        <button type="button" role="menuitemradio" data-mode="codex" tabindex="-1">
+          <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+          <span>Codex</span>
+        </button>
+        <button type="button" role="menuitemradio" data-mode="pi" tabindex="-1">
+          <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8q1.5-2 4-2h14M9 6c0 7.5-1 11-3 13m10-13-1 9q-.4 5.8 5 3"/></svg>
+          <span>Pi</span>
+        </button>
+        <button type="button" role="menuitemradio" data-mode="dsh" tabindex="-1">
+          <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 9c4-6 7-6 11-1s6 2 8-1M2.5 14c4-6 7-6 11-1s6 2 8-1M2.5 19c4-6 7-6 11-1s6 2 8-1"/></svg>
+          <span>DeepSeek Harness</span>
+        </button>
+        <button type="button" role="menuitemradio" data-mode="claude" tabindex="-1">
+          <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14m0-14.14L4.93 19.07M8.2 2.8l7.6 18.4M2.8 15.8l18.4-7.6M2.8 8.2l18.4 7.6M8.2 21.2l7.6-18.4"/></svg>
+          <span>Claude Code</span>
+        </button>
+      </div>
+    </div>
     <nav aria-label="主导航" data-i18n-aria-label="主导航">
     <a class="nav-item active" href="#overview" aria-current="location"><span data-i18n=" 总览"> 总览</span></a>
     <a class="nav-item" href="#sessions"><span data-i18n=" 任务用量"> 任务用量</span></a>
@@ -23,6 +48,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="m7 10 5 5 5-5"/></svg>
         </button>
         <div id="activityMenu" class="activity-menu" hidden>
+          <label id="meterOption" hidden><span data-i18n="任务栏显示剩余额度">任务栏显示剩余额度</span><input id="meterEnabled" type="checkbox" role="switch"></label>
           <div id="collectionNote" class="activity-note" hidden></div>
           <div class="resource-line"><span><span data-i18n="采集 CPU">采集 CPU</span></span><b id="cpu">—</b></div><div class="resource-line"><span><span data-i18n="面板内存">面板内存</span></span><b id="memory">—</b></div><button id="pauseBtn" class="button secondary"><span data-i18n="暂停采集">暂停采集</span></button>
               <a class="nav-item" href="/readme" target="_blank" rel="noreferrer" aria-label="使用说明 README" data-i18n-aria-label="使用说明 README"><span data-i18n=" 使用说明"> 使用说明</span></a>
@@ -113,6 +139,7 @@
       </section>
       <section class="panel limit-panel">
         <div class="quota-area" id="quotaArea" hidden></div>
+        <div class="source-info" id="sourceInfo" hidden><strong id="sourceSummary"></strong><p id="sourceDetail"></p></div>
         <section class="reset-credit-card" id="resetCreditsArea" aria-label="手动重置卡" data-i18n-aria-label="手动重置卡"></section>
       </section>
     </div>

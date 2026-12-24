@@ -23,7 +23,7 @@
   const partNames = {fresh:I18n.t('未缓存输入'),cached:I18n.t('缓存读取'),written:I18n.t('缓存写入'),output:I18n.t('输出')};
   const tierNames = {standard:'Standard',default:'Standard',fast:'Fast',priority:'Fast',flex:'Flex',ultrafast:'Ultrafast',unknown:I18n.t('未记录'),auto:I18n.t('未记录')};
   const tierName = tier => Object.hasOwn(tierNames,tier)?tierNames[tier]:String(tier||I18n.t('未记录'));
-  const reasons = {historical_price_unavailable:I18n.t('缺少当时价格'),model_not_listed:I18n.t('模型未列价'),tier_not_listed:I18n.t('档位未列价'),context_rate_not_listed:I18n.t('上下文价格缺失'),cache_write_count_missing:I18n.t('缺少缓存写入数量'),cache_write_ttl_missing:I18n.t('缺少缓存写入保留时长'),cache_rate_not_listed:I18n.t('缓存单价缺失'),invalid_usage:I18n.t('用量字段异常'),pricing_pending:I18n.t('等待计价'),breakdown_version_missing:I18n.t('原价格版本不可用'),breakdown_basis_missing:I18n.t('拆解依据缺失'),breakdown_amount_mismatch:I18n.t('拆解与冻结金额不一致')};
+  const reasons = {reported_cost:I18n.t('仅记录了费用合计'),cost_not_recorded:I18n.t('日志未记录费用'),historical_price_unavailable:I18n.t('缺少当时价格'),model_not_listed:I18n.t('模型未列价'),tier_not_listed:I18n.t('档位未列价'),context_rate_not_listed:I18n.t('上下文价格缺失'),cache_write_count_missing:I18n.t('缺少缓存写入数量'),cache_write_ttl_missing:I18n.t('缺少缓存写入保留时长'),cache_rate_not_listed:I18n.t('缓存单价缺失'),invalid_usage:I18n.t('用量字段异常'),pricing_pending:I18n.t('等待计价'),breakdown_version_missing:I18n.t('原价格版本不可用'),breakdown_basis_missing:I18n.t('拆解依据缺失'),breakdown_amount_mismatch:I18n.t('拆解与冻结金额不一致')};
   const errors = {not_found:I18n.t('这个日期范围内没有该会话的响应。'),expired:I18n.t('快照已过期，请点击刷新。'),busy:I18n.t('统计查询较多，请稍后重试。'),query_budget:I18n.t('本次汇总超过读取预算，请稍后重试或缩短日期范围。'),detail_too_large:I18n.t('当前范围超过 20,000 条响应，请缩短日期范围后查看。'),invalid_query:I18n.t('查询条件无效。'),unavailable:I18n.t('采集进程暂不可用，请重启面板。')};
   let days=1,paused=false,inView=false,list=null,listPage=0,listView=null,listSequence=0,listController=null,timer=null,searchTimer=null,listHtml=null,listAttempted=false;
   let selectedId=null,detailScope='conversation',detailDays=1,detail=null,detailPage=0,detailView=null,detailSequence=0,detailController=null,detailTab='overview',expandedBill=null;
@@ -43,7 +43,7 @@
   renderScope('conversation');
 
   async function request(url, controller) {
-    const response=await fetch(url,{cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])});
+    const response=await fetch(DeskModes.url(url),{cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])});
     const value=await response.json();
     if(!response.ok){const error=new Error(value.error||'unavailable');error.code=value.error;throw error;}
     return value;
@@ -63,7 +63,7 @@
     $('sessionCount').textContent=I18n.tpl`${list.matched} 项`;
     $('sessionCaption').textContent=days===1?I18n.t('今天'):I18n.tpl`近 ${days} 天`;
     $('sessionCaption').title=I18n.tpl`${list.from} 至 ${list.through}；数据快照 ${fullTime(list.capturedAt)}。仅含可逐响应核对的本机记录。`;
-    const html=list.rows.map((s,i)=>I18n.tpl`<tr><td><button class="session-open" data-session="${esc(s.id)}" title="${esc(s.title)} · ${esc(s.project)} · ${esc(s.agent?.path||s.id)}"><span class="session-rank">${list.page*list.pageSize+i+1}</span><span>${esc(s.title)}</span></button>${s.agent?.parentId?I18n.tpl`<span class="session-parent" title="${esc(s.agent.parentId)}">父任务：${esc(s.agent.parentTitle||shortId(s.agent.parentId))}</span>`:s.agent?.kind==='subagent'?I18n.t('<span class="session-parent">父任务未记录</span>'):''}</td><td class="agent-cell">${agentCell(s)}</td><td class="numeric">${num(s.count)}</td><td class="numeric" title="输入 ${num(s.input)} · 输出 ${num(s.output)}">${compact(s.tokens)}</td><td class="numeric">${pct(s.cacheRate)}</td><td class="numeric" title="API 等价估算；${s.priced}/${s.count} 条已计价${s.assumed?I18n.tpl`，${s.assumed} 条档位假设`:''}">${money(s.amount)}${s.priced<s.count?`<span class="coverage-partial">${s.priced?I18n.t('部分计价'):I18n.t('未计价')}</span>`:''}</td><td class="time-cell">${shortTime(s.lastAt)}</td></tr>`).join('')||I18n.t('<tr><td colspan="7" class="empty-cell">没有匹配的任务</td></tr>');
+    const html=list.rows.map((s,i)=>I18n.tpl`<tr><td><button class="session-open" data-session="${esc(s.id)}" title="${esc(s.title)} · ${esc(s.project)} · ${esc(s.agent?.path||s.id)}"><span class="session-rank">${list.page*list.pageSize+i+1}</span><span>${esc(s.title)}</span></button>${s.agent?.parentId?I18n.tpl`<span class="session-parent" title="${esc(s.agent.parentId)}">父任务：${esc(s.agent.parentTitle||shortId(s.agent.parentId))}</span>`:s.agent?.kind==='subagent'?I18n.t('<span class="session-parent">父任务未记录</span>'):''}</td><td class="agent-cell">${agentCell(s)}</td><td class="numeric">${num(s.count)}</td><td class="numeric" title="输入 ${num(s.input)} · 输出 ${num(s.output)}">${compact(s.tokens)}</td><td class="numeric">${pct(s.cacheRate)}</td><td class="numeric" title="${s.priced}/${s.count} 条已计价${s.assumed?I18n.tpl`，${s.assumed} 条档位假设`:''}">${money(s.amount)}${s.priced<s.count?`<span class="coverage-partial">${s.priced?I18n.t('部分计价'):I18n.t('未计价')}</span>`:''}</td><td class="time-cell">${shortTime(s.lastAt)}</td></tr>`).join('')||I18n.t('<tr><td colspan="7" class="empty-cell">没有匹配的任务</td></tr>');
     if(html!==listHtml){$('sessionRows').innerHTML=html;listHtml=html;}
     const unit=list.scope==='conversation'?I18n.t('个会话'):I18n.t('个代理');
     $('sessionTableCount').textContent=list.matched!==list.total?I18n.tpl`匹配 ${list.matched} / ${list.total} ${unit}`:I18n.tpl`${list.total} ${unit}${list.scope==='conversation'?I18n.tpl` · ${list.agents} 个代理`:''} · ${num(list.records)} 次响应`;
@@ -104,7 +104,7 @@
       [I18n.t('Token 总量'),compact(s.tokens),I18n.tpl`输入 ${compact(s.input)} · 输出 ${compact(s.output)}`],
       [I18n.t('缓存命中'),pct(s.cacheRate),I18n.tpl`缓存读取 ${compact(s.cached)}`],
       [I18n.t('生成速度'),tps(s.generationTps),I18n.tpl`Token/秒 · ${s.streamCount} 次有计时`],
-      [I18n.t('API 估算费用'),money(s.amount),I18n.tpl`已计价 ${s.priced} / ${s.count} 次`],
+      [DeskModes.codex?I18n.t('API 估算费用'):I18n.t('日志估算费用'),money(s.amount),I18n.tpl`已计价 ${s.priced} / ${s.count} 次`],
     ].map(([label,value,sub])=>`<div class="session-stat"><span>${label}</span><strong>${value}</strong><small>${sub}</small></div>`).join('');
     $('sessionFeeCoverage').textContent=I18n.tpl`${f.decomposed} 次有费用明细${f.assumed?I18n.tpl` · ${f.assumed} 次档位假设`:''}`;
     const total=f.amount||0;

@@ -330,9 +330,12 @@ pub fn recent(
     Ok((live, recent))
 }
 pub fn daily_prices(db: &Connection) -> Result<Vec<Value>> {
+    prices_since(db, day_start(now()) - 29 * DAY)
+}
+pub fn prices_since(db: &Connection, from: i64) -> Result<Vec<Value>> {
     let mut q=db.prepare("SELECT strftime('%Y-%m-%d',at/1000,'unixepoch','+8 hours'),count(*),count(amount),sum(amount),
         sum(CASE WHEN json_extract(data,'$.assumedTier')=1 THEN 1 ELSE 0 END) FROM charges WHERE at>=? GROUP BY 1 ORDER BY 1")?;
-    let rows=q.query_map([day_start(now())-29*DAY],|r|Ok(json!({"date":r.get::<_,String>(0)?,"records":r.get::<_,u64>(1)?,
+    let rows=q.query_map([from],|r|Ok(json!({"date":r.get::<_,String>(0)?,"records":r.get::<_,u64>(1)?,
         "priced":r.get::<_,u64>(2)?,"amount":r.get::<_,Option<f64>>(3)?,"assumed":r.get::<_,u64>(4)?})))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

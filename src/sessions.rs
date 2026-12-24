@@ -23,7 +23,11 @@ pub fn period(p: &Params) -> Result<i64> {
     let days = param(p, "days", "1")
         .parse()
         .map_err(|_| anyhow::anyhow!("invalid_query"))?;
-    ensure!(matches!(days, 1 | 7 | 30), "invalid_query");
+    ensure!(
+        matches!(days, 1 | 7 | 30)
+            || (days == 90 && matches!(param(p, "mode", "codex"), "pi" | "dsh" | "claude")),
+        "invalid_query"
+    );
     Ok(days)
 }
 #[derive(Default)]

@@ -7,7 +7,7 @@ const DeskQuota = (() => {
   const date = at => new Date(at).toLocaleString(I18n.locale,{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
   const clock = at => new Date(at).toLocaleTimeString(I18n.locale,{timeZone:'Asia/Shanghai',hour12:false});
   const windowName = minutes => !minutes?I18n.t('额度窗口'):minutes%1440===0?I18n.tpl`${minutes/1440} 天`:minutes%60===0?I18n.tpl`${minutes/60} 小时`:I18n.tpl`${minutes} 分钟`;
-  const bucketName = q => q?.limitName || (q?.limitId==='codex'?'Codex':q?.limitId==='unidentified'?I18n.t('未标记类别'):q?.limitId || I18n.t('额度'));
+  const bucketName = q => q?.limitName || ({pi:'Pi',claude:'Claude Code',dsh:'DeepSeek Harness'})[q?.limitId] || (q?.limitId==='codex'?'Codex':q?.limitId==='unidentified'?I18n.t('未标记类别'):q?.limitId || I18n.t('额度'));
   const percent = value => `${Number(value.toFixed(1))}%`;
   function age(time,now) { const n=Math.max(0,now-time);return n<60000?I18n.t('刚刚'):n<3600000?I18n.tpl`${Math.floor(n/60000)} 分钟前`:n<86400000?I18n.tpl`${Math.floor(n/3600000)} 小时前`:I18n.tpl`${Math.floor(n/86400000)} 天前`; }
   function limitView(limit,time,now) {
@@ -81,15 +81,15 @@ const DeskQuota = (() => {
     buckets=buckets.filter(q=>q.limitId!=='unidentified'||q.time>=newestKnown);
     const noAccountWindows=data.resetCredits?.quotaCheckedAt&&!data.resetCredits.quotaReturned;
     if(!buckets.length){
-      $('quotaBucket').hidden=true;
+      $('quotaBucket').hidden=true;DeskModes.meter('');
       $('quotaCurrent').innerHTML=I18n.t('<p class="quota-empty">尚未收到额度观测</p>');
-      $('quotaFreshness').textContent=noAccountWindows?I18n.t('账户未返回额度数据'):I18n.t('等待新日志，或点击查询额度');
+      $('quotaFreshness').textContent=noAccountWindows?I18n.t('账户未返回额度数据'):DeskModes.codex?I18n.t('等待新日志，或点击查询额度'):I18n.t('当前模式暂无额度记录，不根据用量推算。');
       $('quotaHistoryButton').disabled=true;return;
     }
     const q=buckets.find(q=>q.limitId===(chosenBucket||data.quota?.limitId))||buckets[0];
     const options=buckets.map(q=>`<option value="${esc(q.limitId)}">${esc(bucketName(q))} · ${esc(windows(q).map(l=>windowName(l.minutes)).join(' / '))}</option>`).join('');
     if($('quotaBucket').innerHTML!==options)$('quotaBucket').innerHTML=options;
-    $('quotaBucket').value=q.limitId;$('quotaBucket').hidden=buckets.length<2;
+    DeskModes.meter(q.limitId);$('quotaBucket').value=q.limitId;$('quotaBucket').hidden=buckets.length<2;
     $('quotaHistoryButton').disabled=false;
     $('quotaCurrent').innerHTML=windows(q).map(l=>{
       const at=l.observedAt??q.time,v=limitView(l,at,data.now);
@@ -120,7 +120,7 @@ const DeskQuota = (() => {
     $('quotaDialogTitle').textContent=I18n.tpl`额度变化 · ${bucketName(bucket)}`;
     try {
       const params=new URLSearchParams({bucket:historyBucket,days:String(historyDays)});if(fresh)params.set('fresh','1');
-      const response=await fetch(`/api/quota/history?${params}`,{cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(10000)])});
+      const response=await fetch(DeskModes.url(`/api/quota/history?${params}`),{cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(10000)])});
       const value=await response.json();if(!response.ok)throw Error(value.error);
       if(seq!==sequence)return;historyData=value;drawHistory();$('quotaHistoryMessage').hidden=true;
     } catch(error) {

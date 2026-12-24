@@ -7,14 +7,14 @@ let overviews = new Map();
 let pendingPoll;
 function storedChoice(key, values, fallback) {
   try {
-    const value = localStorage.getItem(key);
+    const value = localStorage.getItem(DeskModes.key(key));
     return values.includes(value) ? value : fallback;
   } catch { return fallback; }
 }
 function saveChoice(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* Keep controls usable without persistent storage. */ }
+  try { localStorage.setItem(DeskModes.key(key), value); } catch { /* Keep controls usable without persistent storage. */ }
 }
-days=Number(storedChoice('desk.days',['1','7','30'],'1'));
+days=Number(storedChoice('desk.days',DeskModes.codex?['1','7','30']:['1','7','30','90'],'1'));
 windowSeconds=Number(storedChoice('desk.window',['60','300','900'],'300'));
 chartMode=storedChoice('desk.chart',['tokens','cost'],'tokens');
 $('requestSort').value=storedChoice('desk.requestSort',['newest','oldest','cost','duration','output'],'newest');
@@ -39,7 +39,7 @@ const shortDate = n => shortDateFormatter.format(n);
 const duration = n => n == null ? '—' : n < 1000 ? `${Math.round(n)} ms` : `${(n/1000).toFixed(1)} s`;
 const ago = (at, now) => !at ? I18n.t('尚未更新') : now-at<60000 ? I18n.t('刚刚') : now-at<3600000 ? I18n.tpl`${Math.floor((now-at)/60000)} 分钟前` : I18n.tpl`${Math.floor((now-at)/3600000)} 小时前`;
 const fullTime = at => at ? `${dayFormatter.format(at)} ${time(at)}` : '—';
-const priceReasons={historical_price_unavailable:I18n.t('缺少当时价格'),model_not_listed:I18n.t('模型未列价'),tier_not_listed:I18n.t('档位未列价'),context_rate_not_listed:I18n.t('上下文价格缺失'),cache_write_count_missing:I18n.t('缺少缓存写入数量'),cache_write_ttl_missing:I18n.t('缺少缓存写入保留时长'),cache_rate_not_listed:I18n.t('缓存单价缺失'),invalid_usage:I18n.t('用量字段异常')};
+const priceReasons={reported_cost:I18n.t('仅记录了费用合计'),cost_not_recorded:I18n.t('日志未记录费用'),historical_price_unavailable:I18n.t('缺少当时价格'),model_not_listed:I18n.t('模型未列价'),tier_not_listed:I18n.t('档位未列价'),context_rate_not_listed:I18n.t('上下文价格缺失'),cache_write_count_missing:I18n.t('缺少缓存写入数量'),cache_write_ttl_missing:I18n.t('缺少缓存写入保留时长'),cache_rate_not_listed:I18n.t('缓存单价缺失'),invalid_usage:I18n.t('用量字段异常')};
 let viewedPriceVersion=null;
 function metric(id,value,exact) { $(id).innerHTML=esc(value).replace(/ ([KMB])$/,'<small>$1</small>'); $(id).title=exact || ''; }
 function selected(container, key, value) { document.querySelectorAll(`#${container} button`).forEach(b=>{const yes=b.dataset[key]===String(value);b.classList.toggle('selected',yes);b.setAttribute('aria-pressed',yes);}); }
@@ -52,11 +52,12 @@ async function poll() {
   pendingPoll?.abort();
   pendingPoll = new AbortController();
   try {
-    const response = await fetch(`/api/data?days=${days}&window=${windowSeconds}&periods=all`, {
+    const response = await fetch(DeskModes.url(`/api/data?days=${days}&window=${windowSeconds}&periods=all`), {
       cache: 'no-store', signal: AbortSignal.any([pendingPoll.signal, AbortSignal.timeout(10000)]),
     });
     if(!response.ok) throw new Error('connection');
     const next=await response.json();if(current!==sequence)return;
+    if(next.mode!==DeskModes.mode)throw Error('wrong_mode');
     const firstRender = !data;
     const primary = { history: next.history, versionedCost: next.versionedCost };
     const ranges = new Map([primary, ...(next.otherPeriods || [])].map(view => [view.history.days, view]));
@@ -113,12 +114,13 @@ function render() {
   $('activityButton').classList.toggle('has-note', Boolean(timingWarning));
   $('notice').hidden=!warnings.some(Boolean);$('notice').textContent=warnings.filter(Boolean).join(' ');
   renderOverview();
-  renderPricing();
+  if(DeskModes.codex)renderPricing();
+  DeskModes.summary(data);
   $('generationTps').textContent=decimal(l.generation);$('effectiveTps').textContent=decimal(l.effective);
   $('throughput').textContent=decimal(l.throughput);
   $('responseCount').textContent=I18n.tpl`${num(l.count)} 次`;$('timedCount').textContent=I18n.tpl`${l.streamCount} / ${l.count} 次`;
   $('medianTps').textContent=l.median==null?'—':I18n.tpl`${decimal(l.median)} Token/秒`;
-  drawSpeed();renderQuota();renderResetCredits();renderTable();
+  drawSpeed();renderQuota();if(DeskModes.codex)renderResetCredits();renderTable();
 }
 
 function renderOverview() {
@@ -129,9 +131,9 @@ function renderOverview() {
   metric('cost',data.versionedCost?.amount!=null?amount(data.versionedCost.amount):'—');
   const vc=data.versionedCost;
   $('versionCostCoverage').textContent=vc?I18n.tpl`${vc.priced} / ${vc.records} 次响应已计价`:I18n.t('等待计价');
-  $('legacyCostReference').textContent=offlineCostReference(h);
-  $('costCoverageBadge').textContent=vc?.assumed?I18n.t('含档位假设'):vc?.unpriced?I18n.t('部分计价'):'USD';
-  $('costCoverageBadge').title=vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('API 等价估算，非实际账单');
+  if(DeskModes.codex)$('legacyCostReference').textContent=offlineCostReference(h);
+  $('costCoverageBadge').textContent=vc?.assumed?I18n.t('含档位假设'):vc?.unpriced?(vc.priced?I18n.t('部分计价'):I18n.t('未计价')):'USD';
+  $('costCoverageBadge').title=!DeskModes.codex?I18n.t('日志估算费用'):vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('API 等价估算，非实际账单');
   $('cacheMeta').textContent=h.available?I18n.tpl`缓存读取 ${compact(h.total.cached)}`:'—';
   $('freshInput').textContent=h.available?I18n.tpl`未缓存输入 ${compact(h.total.input)}${h.total.written?I18n.tpl` · 写入 ${compact(h.total.written)}`:''}`:I18n.t('等待快照');
   $('reasoningMeta').textContent=h.available?I18n.tpl`推理 ${compact(h.total.reasoning)} · ${percent(h.total.output?h.total.reasoning/h.total.output:0)}`:I18n.t('等待快照');
@@ -328,7 +330,7 @@ function renderModels() {
     offset = end;
     const label = modelLabel(m);
     const details = m.combined ? compact(m.tokens) + ' tokens' :
-      I18n.tpl`${compact(m.tokens)} token · 缓存 ${percent(m.cached/(m.input+m.cached||1))}`;
+      I18n.tpl`${compact(m.tokens)} token · 缓存 ${percent(m.cached/(m.input+m.cached+(m.written||0)||1))}`;
     return `<li class="model" title="${label} · ${details}">
       <i class="legend-dot" style="background:${color}"></i>
       <strong>${label}</strong><span>${modelShare(share)}</span>
@@ -355,7 +357,7 @@ function renderModelBreakdown() {
       <td><i class="legend-dot" style="background:${modelColor(i)}"></i>${modelLabel(m)}</td>
       <td class="numeric">${modelShare(share)}</td>
       <td class="numeric">${num(m.tokens)}</td><td class="numeric">${num(m.cached)}</td>
-      <td class="numeric">${num(m.input)}</td><td class="numeric">${num(m.output)}</td>
+      <td class="numeric">${num(m.input+(m.written||0))}</td><td class="numeric">${num(m.output)}</td>
     </tr>`;
   }).join('');
   if (renderModelBreakdown.last !== rows) {
@@ -403,7 +405,7 @@ function renderTable(){
   $('clearRequestFilters').hidden=!$('requestSearch').value&&!$('modelFilter').value&&$('requestAgentFilter').value==='all';
   $('exportBtn').disabled=!rows.length;
 }
-async function action(endpoint){if(!data)return;try{const r=await fetch(endpoint,{method:'POST',headers:{'X-Desk-Token':data.nonce}});if(!r.ok)throw new Error();await poll();}catch{toast(I18n.t('操作未完成，请稍后重试。'));}}
+async function action(endpoint){if(!data)return;try{const r=await fetch(DeskModes.url(endpoint),{method:'POST',headers:{'X-Desk-Token':data.nonce}});if(!r.ok)throw new Error();await poll();}catch{toast(I18n.t('操作未完成，请稍后重试。'));}}
 // Keep native button activation (Space and Enter) and add direct keyboard travel.
 $('periods').addEventListener('keydown', event => {
   if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -456,7 +458,7 @@ $('prevPage').addEventListener('click',()=>{page--;renderTable();});$('nextPage'
 $('refreshInterval').addEventListener('change',()=>{interval=Number($('refreshInterval').value);saveChoice('desk.refresh',interval);poll();});
 $('exportBtn').addEventListener('click',()=>{
   const rows=filteredRows();if(!rows.length)return toast(I18n.t('还没有可导出的响应。'));
-  const blob=new Blob([DeskRequests.csv(rows)],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='codex-response-metrics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(I18n.tpl`已导出 ${rows.length} 条筛选记录`);
+  const blob=new Blob([DeskRequests.csv(rows)],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=DeskModes.mode+'-response-metrics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(I18n.tpl`已导出 ${rows.length} 条筛选记录`);
 });
 for (const id of ['speedChart','historyChart']) {
   const container = $(id);

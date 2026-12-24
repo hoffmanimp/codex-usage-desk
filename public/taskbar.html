@@ -1,0 +1,60 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent;overflow:hidden;user-select:none}
+body{--ink:#fafbfc;--week:#62daba;--short:#7fbaff;--low:#ffb663;--track:#ffffff3b;
+  display:flex;align-items:center;gap:8px;height:100vh;padding:0 3px;color:var(--ink);
+  font:400 12px/1.26 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+body.light{--ink:#16181b;--week:#007564;--short:#125ca5;--low:#b74400;--track:#0000002b}
+svg{flex:none;width:29px;height:29px;overflow:visible}
+circle{fill:none;stroke:var(--track);stroke-width:2.65}
+.value{stroke:var(--tone);stroke-linecap:round}
+.value.empty{stroke:none}
+.low{--tone:var(--low)}
+#weekly{--tone:var(--week)}
+#short{--tone:var(--short)}
+#agent{display:block;font-size:12px;font-weight:600;line-height:1.35}
+#values,section{display:flex;align-items:baseline;gap:4px}
+#values{gap:7px}
+section+section{position:relative;padding-left:8px}
+section+section::before{content:"";position:absolute;left:0;top:3px;height:10px;width:1px;background:var(--track)}
+span{font-size:11px;opacity:.84}
+b{font-weight:500}
+section.old{opacity:.78}
+section.low b{color:var(--low)}
+</style></head>
+<body>
+<svg aria-hidden="true" viewBox="0 0 36 36">
+  <g transform="rotate(-90 18 18)">
+    <g id="weekly"><circle cx="18" cy="18" r="16"/><circle class="value" cx="18" cy="18" r="16" pathLength="100"/></g>
+    <g id="short"><circle cx="18" cy="18" r="12"/><circle class="value" cx="18" cy="18" r="12" pathLength="100"/></g>
+  </g>
+  <path fill="currentColor" d="M20 11A7.3 7.3 0 1 0 25 20A6.7 6.7 0 0 1 20 11Z"/>
+</svg>
+<div><strong id="agent"></strong><div id="values"></div></div>
+<script>
+window.paintLimits=(name,en,light,week,short)=>{
+  document.body.classList.toggle('light',light??matchMedia('(prefers-color-scheme: light)').matches);
+  document.getElementById('agent').textContent=name;
+  const list=document.getElementById('values');
+  list.replaceChildren();
+  document.body.style.visibility=week||short?'visible':'hidden';
+  for(const [id,x,label] of [['weekly',week,en?'7d':'周'],['short',short,'5h']]){
+    const ring=document.getElementById(id),arc=ring.querySelector('.value');
+    ring.style.display=x?'':'none';
+    if(!x)continue;
+    ring.querySelectorAll('circle').forEach(c=>c.setAttribute('r',id==='short'&&week?12:16));
+    arc.classList.toggle('low',x[0]<15);
+    arc.classList.toggle('empty',x[0]===0);
+    arc.setAttribute('stroke-dasharray',x[0]+' 100');
+    const section=document.createElement('section'),caption=document.createElement('span'),amount=document.createElement('b');
+    section.classList.toggle('old',x[1]);
+    section.classList.toggle('low',x[0]<15);
+    caption.textContent=label;amount.textContent=x[0]+'%';
+    section.append(caption,amount);list.append(section);
+  }
+};
+</script></body></html>

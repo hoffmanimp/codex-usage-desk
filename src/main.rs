@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod agents;
 mod collector;
 mod db;
 #[cfg(windows)]
@@ -11,9 +12,12 @@ mod quota;
 mod repair;
 mod runtime;
 mod sessions;
+#[cfg(windows)]
+mod taskbar;
 #[cfg(test)]
 mod tests;
 
+use agents::{Mode, Sources};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -42,6 +46,9 @@ use uuid::Uuid;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 struct App {
+    mode: Mode,
+    sources: Sources,
+    rescan: AtomicBool,
     cfg: Config,
     nonce: String,
     instance: String,
@@ -58,6 +65,28 @@ struct App {
     resources: Mutex<Value>,
 }
 impl App {
+    fn new(cfg: Config, mode: Mode, nonce: String) -> Self {
+        Self {
+            instance: Uuid::new_v4().to_string(),
+            nonce,
+            mode,
+            sources: Sources::default(),
+            rescan: AtomicBool::new(false),
+            history: Mutex::new(History::load(&cfg.state)),
+            credits: Mutex::new(Credits::load(&cfg.state)),
+            prices: Arc::new(Mutex::new(Prices::load(&cfg.state))),
+            sessions: Mutex::new(Sessions::default()),
+            paused: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            visible: AtomicI64::new(0),
+            snapshot: RwLock::new(Arc::new(collector::Snapshot::default())),
+            permits: Arc::new(Semaphore::new(4)),
+            resources: Mutex::new(json!({"cpu":0,"memoryMb":0})),
+            cfg,
+        }
+    }
+
     fn view(&self) -> Arc<collector::Snapshot> {
         self.snapshot.read().unwrap().clone()
     }
@@ -81,27 +110,39 @@ impl App {
         }
         let mut data = {
             let h = self.history.lock().unwrap();
-            let incomplete = (!view.ready && h.snapshot["sourceVersion"] != 3)
+            let native = self.mode != Mode::Codex;
+            let summary = if native { &view.summary } else { &h.snapshot };
+            let incomplete = (!view.ready && summary["sourceVersion"] != 3)
                 || stats["failedFiles"].as_u64().unwrap_or_default() > 0
                 || stats["unresolvedParents"].as_u64().unwrap_or_default() > 0;
-            let range = |n| overview(&h.snapshot, &view.costs, n, ts, incomplete, view.pending);
+            let range = |n| overview(summary, &view.costs, n, ts, incomplete, view.pending);
             let mut out = range(days);
             if p.get("periods").is_some_and(|s| s == "all") {
                 out["otherPeriods"] = Value::Array(
-                    [1, 7, 30]
+                    [1, 7, 30, 90]
                         .into_iter()
+                        .filter(|&n| n != 90 || native)
                         .filter(|&n| n != days)
                         .map(range)
                         .collect(),
                 );
             }
-            out["historyStatus"] = h.status(view.ready, view.last_changed, ts);
+            out["historyStatus"] = if native {
+                json!({"capturedAt":summary["capturedAt"],"running":self.rescan.load(Ordering::Relaxed),"pending":false,"preparing":summary.is_null()})
+            } else {
+                h.status(view.ready, view.last_changed, ts)
+            };
             out
         };
+        data["mode"] = json!(self.mode);
         data["now"] = json!(ts);
         data["hourly"] = view.hourly.clone();
         data["nonce"] = json!(self.nonce);
-        data["pricing"] = self.prices.lock().unwrap().status();
+        data["pricing"] = if self.mode == Mode::Codex {
+            self.prices.lock().unwrap().status()
+        } else {
+            Value::Null
+        };
         {
             let c = self.credits.lock().unwrap();
             data["resetCredits"] = c.status();
@@ -197,11 +238,41 @@ async fn dispatch(
         return failure("forbidden");
     }
     let path = uri.path();
-    if method == Method::POST {
-        if headers.get("x-desk-token").and_then(|v| v.to_str().ok()) != Some(&app.nonce) {
+    if method == Method::POST
+        && headers.get("x-desk-token").and_then(|v| v.to_str().ok()) != Some(&app.nonce)
+    {
+        return failure("forbidden");
+    }
+    let Some(mode) = Mode::parse(p.get("mode").map_or("codex", String::as_str)) else {
+        return failure("invalid_query");
+    };
+    let app = if mode != Mode::Codex && path.starts_with("/api/") {
+        if !matches!(
+            path,
+            "/api/data"
+                | "/api/pause"
+                | "/api/refresh"
+                | "/api/sessions"
+                | "/api/sessions/detail"
+                | "/api/quota/history"
+        ) {
             return failure("forbidden");
         }
+        let Ok(selected) = app.sources.get(&app, mode) else {
+            return failure("unavailable");
+        };
+        selected.visible.store(now(), Ordering::Relaxed);
+        *selected.resources.lock().unwrap() = app.resources.lock().unwrap().clone();
+        selected
+    } else {
+        app
+    };
+    if method == Method::POST {
         return match path {
+            "/api/refresh" if mode != Mode::Codex => {
+                app.rescan.store(true, Ordering::Relaxed);
+                Json(json!({"started":true})).into_response()
+            }
             "/api/refresh" => (
                 StatusCode::ACCEPTED,
                 Json(json!({"started":History::schedule(&app,true)})),
@@ -210,6 +281,9 @@ async fn dispatch(
             "/api/pause" => {
                 let pause = p.get("value").is_some_and(|v| v == "true");
                 app.paused.store(pause, Ordering::Relaxed);
+                if !pause {
+                    app.rescan.store(true, Ordering::Relaxed);
+                }
                 Json(json!({"paused":pause})).into_response()
             }
             "/api/pricing/check" => (
@@ -263,6 +337,7 @@ fn asset(path: &str, headers: &HeaderMap, head: bool) -> Response {
     }
     let data = files!(
         "app.js",
+        "modes.js",
         "series.js",
         "styles.css",
         "icon.svg",
@@ -414,11 +489,19 @@ async fn main() -> Result<()> {
         println!("Codex Usage Desk {VERSION}");
         return Ok(());
     }
+    if let [flag, name] = args.as_slice()
+        && flag == "--statusline"
+    {
+        let mode = Mode::parse(name)
+            .filter(|m| *m != Mode::Codex)
+            .context("expected pi, dsh or claude")?;
+        return agents::statusline(&config()?, mode);
+    }
     let show = cfg!(windows) && (args.is_empty() || args == ["--desktop"]);
     let repair = args == ["--repair-timing"] || args == ["--repair-timing", "--apply"];
     ensure!(
         args.is_empty() || show || args == ["--server"] || repair,
-        "usage: codex-usage-desk [--desktop | --server | --version | --repair-timing [--apply]]"
+        "usage: codex-usage-desk [--desktop | --server | --version | --statusline pi|dsh|claude | --repair-timing [--apply]]"
     );
     let result = run(show, repair, args.len() == 2).await;
     #[cfg(windows)]
@@ -450,22 +533,11 @@ async fn run(show: bool, repair: bool, apply: bool) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", cfg.port))
         .await
         .context("dashboard port is already in use")?;
-    let app = Arc::new(App {
-        instance: Uuid::new_v4().to_string(),
-        nonce: Uuid::new_v4().simple().to_string(),
-        history: Mutex::new(History::load(&cfg.state)),
-        credits: Mutex::new(Credits::load(&cfg.state)),
-        prices: Arc::new(Mutex::new(Prices::load(&cfg.state))),
-        sessions: Mutex::new(Sessions::default()),
-        paused: AtomicBool::new(false),
-        closing: AtomicBool::new(false),
-        failed: AtomicBool::new(false),
-        visible: AtomicI64::new(0),
-        snapshot: RwLock::new(Arc::new(collector::Snapshot::default())),
-        permits: Arc::new(Semaphore::new(4)),
-        resources: Mutex::new(json!({"cpu":0,"memoryMb":0})),
+    let app = Arc::new(App::new(
         cfg,
-    });
+        Mode::Codex,
+        Uuid::new_v4().simple().to_string(),
+    ));
     let executable = env::current_exe()?;
     model::save_json(
         &app.cfg.state.join("server.json"),
@@ -494,6 +566,7 @@ async fn run(show: bool, repair: bool, apply: bool) -> Result<()> {
         .with_graceful_shutdown(stop(app.clone(), show))
         .await;
     app.closing.store(true, Ordering::Relaxed);
+    app.sources.stop();
     let _ = handle.join();
     // The state lock is held until the collector has flushed its last batch.
     let _ = fs::remove_file(app.cfg.state.join("server.json"));

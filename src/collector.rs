@@ -19,10 +19,11 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-const MAX_LINE: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_LINE: usize = 16 * 1024 * 1024;
 const MIRROR_VERSION: u64 = 3;
 #[derive(Default)]
 pub struct Snapshot {
+    pub summary: Value,
     pub live: Vec<Record>,
     pub recent: Vec<Value>,
     pub costs: Vec<Value>,
@@ -96,7 +97,7 @@ fn register(progress: &mut Progress, p: &Value) {
 
 // Read one complete line with bounded allocation. For a growing plain file the
 // checkpoint advances only to a newline, even if the last UTF-8 scalar is split.
-fn read_line(input: &mut dyn BufRead, line: &mut Vec<u8>) -> Result<usize> {
+pub(crate) fn read_line(input: &mut dyn BufRead, line: &mut Vec<u8>) -> Result<usize> {
     line.clear();
     let mut total = 0usize;
     loop {
@@ -203,7 +204,7 @@ impl Feed {
     }
 }
 
-fn log_reader(
+pub(crate) fn log_reader(
     source: std::io::Take<File>,
     compressed: bool,
     size: u64,
@@ -450,6 +451,7 @@ impl Collector {
             "sourceReady":ready,"todayCount":today,"databaseBytes":fs::metadata(app.cfg.db())?.len(),
             "error":(!p.failed.is_empty()).then_some("部分本机日志暂时无法读取，后台将重试。")});
         let view = Snapshot {
+            summary: Value::Null,
             live,
             recent,
             stats,
