@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Show projected time left below Windows taskbar balances. Preview the layout, choose which limits to show, switch to hourly usage or balances only, and adjust the taskbar lookbacks independently of the overview.
+- Estimate time to quota exhaustion or the balance at reset from recent percentage readings. Set weekly and five-hour lookbacks independently. The defaults are one and two hours, respectively.
+- Keep predictions separate across agents, categories and reset cycles. Pause after discontinuities and adapt the five-hour estimate to sustained changes in usage.
+- Check for stable app updates from the collection menu. Review release notes in the current language when available and open the GitHub release page for a manual download.
+
 ## 0.7.1
 
 - Check Codex quota every five minutes by default, including while the Windows desktop app is minimized. Choose 1, 3, 5, 10 or 30 minutes or Manual only. The selection survives restarts.

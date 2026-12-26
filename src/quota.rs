@@ -1,8 +1,10 @@
+use crate::forecast::Series;
 use crate::model::{DAY, now, text, valid_id};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 fn limit(v: &Value, raw: bool) -> Value {
     let field = |a: &str, b: &str| v[if raw { a } else { b }].as_f64();
@@ -215,6 +217,7 @@ pub fn display(status: &Value, account: &[Value]) -> Value {
 }
 
 pub struct Quota {
+    pub forecast: Arc<Series>,
     pub started: i64,
     latest: BTreeMap<String, Value>,
     persisted: BTreeMap<String, Value>,
@@ -231,6 +234,7 @@ impl Quota {
             serde_json::from_str(&data).ok()
         };
         let mut q = Self {
+            forecast: Arc::new(Series::load(db, now()).unwrap_or_default()),
             started: now(),
             latest: BTreeMap::new(),
             persisted: BTreeMap::new(),
@@ -361,6 +365,9 @@ impl Quota {
             tx.execute("DELETE FROM quota_observations WHERE at<?", [at - 30 * DAY])?;
         }
         tx.commit()?;
+        for q in points {
+            Arc::make_mut(&mut self.forecast).add(q, stamp(q));
+        }
         self.persisted = pending;
         if at >= self.prune_after {
             self.prune_after = at + 3_600_000;

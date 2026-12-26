@@ -219,7 +219,16 @@ fn local_api_enforces_origin_method_and_token_and_serves_the_ui() {
             .unwrap()
             .contains("connect-src 'self'")
     );
-    assert!(page.text().unwrap().contains("id=\"periods\""));
+    let html = page.text().unwrap();
+    assert!(html.contains("id=\"periods\""));
+    assert!(html.contains("id=\"checkUpdate\""));
+    assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
+    for req in [
+        c.get(f.url("/api/update/check")),
+        c.post(f.url("/api/update/check?mode=pi")),
+    ] {
+        assert_eq!(req.send().unwrap().status(), 403);
+    }
     let post = |s: &str| {
         c.post(f.url(s))
             .header("x-desk-token", data["nonce"].as_str().unwrap())

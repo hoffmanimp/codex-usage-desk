@@ -60,7 +60,13 @@ Pi, DeepSeek Harness and Claude Code index the last 90 days of JSONL sessions on
 
 The Windows 11 desktop app shows a click-through overlay in the space between Weather and Start on the primary taskbar. It shows **percent remaining** for the week and five hours, in that order. The overlay stays visible when minimized and closes with the app. It hides if Weather is off, the space is too narrow or the taskbar cannot be located. To turn it off, open the collection status menu and clear **Show quota on taskbar**. Browser and server-only modes do not create an overlay.
 
-The overlay follows the Windows system theme. It hides missing and expired windows, and disappears if neither reading is valid. An exhausted window still shows `0%`. Quotas come from the selected agent’s explicit observations. Both may be absent when logs contain only token counts.
+Open **Collection status → Taskbar settings** for a live preview. Changes apply immediately and are saved per agent and quota category. **Reset to defaults** restores the original selections.
+
+- **Show limits** defaults to Auto, which displays available windows. You can also select only the weekly or five-hour window. Missing or expired windows are hidden. Exhausted limits still show `0%`.
+- **Display** defaults to estimated time left below each balance. For example, `≈ 3h 20m` means about three hours and twenty minutes remain at the current pace. **To reset** means the quota should last until reset. You can also show percentage used per hour or just the balances. If a forecast is unavailable, the balance remains visible.
+- **Lookbacks** follow the overview by default. Choose separate lookbacks for weekly and five-hour taskbar forecasts without triggering any additional account queries.
+
+The overlay follows the Windows system theme. In narrow gaps it drops the icon, then the forecasts, and hides if the balances cannot fit. Quotas come from the selected agent’s explicit observations. Both may be absent when logs contain only token counts.
 
 Claude Code users can optionally pipe the [status line](https://code.claude.com/docs/en/statusline) JSON into `"path/to/codex-usage-desk.exe" --statusline claude`. Use the full installation path. If you already use a status line, forward the same input from that script and discard the command’s output to preserve its display. The dashboard leaves client settings unchanged.
 
@@ -102,6 +108,18 @@ The overview uses pinned `ccusage 20.1.4` snapshots. Session and response analyt
 Open the cost card’s help and expand **Another estimate: offline reference cost** to see the estimate and the bundled ccusage version. When that catalog changes, the dashboard rebuilds the offline estimate as soon as the index is ready. Previously recorded amounts retain their historical rates.
 
 Fast is identified from the logged tier and priced using the corresponding model/tier rates. Missing tiers are labelled as Standard assumptions. A service downgrade that is absent from the logs cannot be verified.
+
+## Quota forecasts
+
+In **Quota remaining**, use the menu next to **Forecast**. The weekly lookback defaults to **1 hour** and offers 15 or 30 minutes and 1, 2, 3, 6, 12 or 24 hours. The five-hour lookback defaults to **2 hours** and offers 15 or 30 minutes and 1, 2 or 5 hours. Each dashboard stores these choices separately by agent, category and window.
+
+- Each forecast uses the most recent percentage per minute in the current reset cycle. The average pace includes idle time. A weekly-only report shows only the weekly forecast. The calculation makes no assumptions about plan capacity, token prices or previous cycles.
+- At the current pace, the card estimates time left and when quota would run out, or the balance expected at reset. Hover to see the actual span of readings. The selected range is a maximum.
+- Forecasts need at least three distinct minutes of observations spanning ten minutes. Resets and abrupt changes start a new series. A sustained shift in five-hour usage can shorten the fit to the last 20 minutes. After 15 minutes without a reading, a projected deadline in the past, or no net consumption, the card withholds the depletion time. Workloads and service limits can change.
+
+## Check for app updates
+
+Open the collection status menu in the top bar and choose **Check for updates**. The app checks the latest stable GitHub release on demand and shows version numbers and release notes. No account details, logs or usage data are sent with the request. The release link opens in your browser. Follow the upgrade instructions above to install a new version.
 
 ## Check the five-hour limit and reset credits
 

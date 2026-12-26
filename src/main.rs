@@ -5,6 +5,7 @@ mod collector;
 mod db;
 #[cfg(windows)]
 mod desktop;
+mod forecast;
 mod model;
 mod parser;
 mod pricing;
@@ -17,6 +18,7 @@ mod sessions;
 mod taskbar;
 #[cfg(test)]
 mod tests;
+mod update;
 
 use agents::{Mode, Sources};
 use anyhow::{Context, Result, ensure};
@@ -136,6 +138,7 @@ impl App {
             out
         };
         data["mode"] = json!(self.mode);
+        data["version"] = json!(VERSION);
         data["now"] = json!(ts);
         data["hourly"] = view.hourly.clone();
         data["nonce"] = json!(self.nonce);
@@ -148,6 +151,8 @@ impl App {
             let c = self.credits.lock().unwrap();
             data["resetCredits"] = c.status();
             data["quotaStatus"] = quota::display(&view.quota, &c.windows);
+            view.forecast
+                .attach(&mut data["quotaStatus"], &c.forecast, ts);
             data["quota"] = data["quotaStatus"]["buckets"][0].clone();
         }
         data["live"] = model::speed(&view.live, ts, window);
@@ -247,6 +252,19 @@ async fn dispatch(
     let Some(mode) = Mode::parse(p.get("mode").map_or("codex", String::as_str)) else {
         return failure("invalid_query");
     };
+    if path == "/api/update/check" {
+        if method != Method::POST {
+            return failure("forbidden");
+        }
+        return match update::check().await {
+            Ok(release) => Json(release).into_response(),
+            Err(reason) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error":reason})),
+            )
+                .into_response(),
+        };
+    }
     if method == Method::GET && path == "/api/data" && p.get("periods").is_some_and(|v| v == "all")
     {
         app.credits.lock().unwrap().refresh.browser(mode, now());
@@ -370,6 +388,12 @@ fn asset(path: &str, headers: &HeaderMap, head: bool) -> Response {
         "sessions.js",
         "sessions.css",
         "quota.js",
+        "forecast.js",
+        "projection.js",
+        "meter.js",
+        "meter.css",
+        "meter-settings.js",
+        "updates.js",
         "quota.css",
         "reset-credits.js",
         "meaning.js",

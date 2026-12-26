@@ -3,11 +3,12 @@
 use crate::{
     App,
     agents::Mode,
+    forecast::{self, Series},
     model::{now, text, valid_id},
     quota,
 };
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     sync::atomic::Ordering,
@@ -28,13 +29,38 @@ use uiautomation::{
 use winsafe::{self as win, co};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Scope {
+    #[default]
+    All,
+    Week,
+    Short,
+}
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Detail {
+    #[default]
+    Time,
+    Rate,
+    Balance,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Settings {
     pub enabled: bool,
     pub mode: Mode,
     pub english: bool,
     pub bucket: String,
+    #[serde(default)]
+    scope: Scope,
+    #[serde(default)]
+    detail: Detail,
+    #[serde(default)]
+    week_range: Option<i64>,
+    #[serde(default)]
+    short_range: Option<i64>,
 }
 impl Settings {
     pub fn from_message(s: &str) -> Option<Self> {
@@ -42,7 +68,14 @@ impl Settings {
             return None;
         }
         let settings: Self = serde_json::from_str(s).ok()?;
-        (settings.bucket.is_empty() || valid_id(&settings.bucket, 120)).then_some(settings)
+        ((settings.bucket.is_empty() || valid_id(&settings.bucket, 120))
+            && settings
+                .week_range
+                .is_none_or(|n| forecast::WEEK.contains(&n))
+            && settings
+                .short_range
+                .is_none_or(|n| forecast::SHORT.contains(&n)))
+        .then_some(settings)
     }
 }
 
@@ -64,9 +97,9 @@ struct Frame {
 impl Gap {
     fn place(self, scale: f64, width_dp: f64) -> Option<Frame> {
         let px = |n: f64| (n * scale).round() as i32;
-        let width = px(width_dp);
+        let width = px(width_dp).min(self.right - self.left - px(12.));
         let height = (self.bottom - self.top - px(4.)).min(px(40.));
-        if self.right - self.left < width + px(12.) || height < px(32.) {
+        if width < px(90.) || height < px(32.) {
             return None;
         }
         Some(Frame {
@@ -134,7 +167,7 @@ fn free_space(ui: &UIAutomation) -> Option<Gap> {
     })
 }
 
-pub fn balance(bucket: &Value, minutes: i64, at: i64) -> Option<(u8, bool)> {
+fn active_window(bucket: &Value, minutes: i64, at: i64) -> Option<&Value> {
     let w = ["primary", "secondary"]
         .iter()
         .map(|&k| &bucket[k])
@@ -144,6 +177,8 @@ pub fn balance(bucket: &Value, minutes: i64, at: i64) -> Option<(u8, bool)> {
         .or_else(|| bucket["time"].as_i64())?;
     let used = w["usedPercent"].as_f64()?;
     if !(0.0..=100.0).contains(&used)
+        || seen <= 0
+        || seen > at
         || at - seen >= minutes * 60_000
         || w["resetAt"]
             .as_f64()
@@ -151,10 +186,7 @@ pub fn balance(bucket: &Value, minutes: i64, at: i64) -> Option<(u8, bool)> {
     {
         return None;
     }
-    Some((
-        (100. - used).round() as u8,
-        at - seen >= 900_000 || !w["observedAt"].is_null(),
-    ))
+    Some(w)
 }
 // Follow the Windows shell theme independently of the dashboard's theme.
 fn shell_light() -> Option<bool> {
@@ -171,39 +203,71 @@ fn shell_light() -> Option<bool> {
     }
 }
 
-fn meter_content(mode: Mode, english: bool, b: &Value, at: i64) -> Option<(f64, Value)> {
-    let week = balance(b, 10080, at);
-    let short = balance(b, 300, at);
-    let width = match (week.is_some(), short.is_some(), mode) {
-        (false, false, _) => return None,
-        (_, _, Mode::Dsh) => 164.,
-        (true, true, _) => 157.,
-        (_, _, Mode::Claude) => 135.,
-        _ => 111.,
+fn meter_content(
+    s: &Settings,
+    b: &Value,
+    at: i64,
+    logs: &Series,
+    account: &Series,
+) -> Option<Value> {
+    let reading = |minutes, range| {
+        let w = active_window(b, minutes, at)?;
+        let seen = w["observedAt"].as_i64().or_else(|| b["time"].as_i64())?;
+        let fit = if s.detail != Detail::Balance && at - seen < 900_000 {
+            logs.estimates(b, w, account, at, Some(range))
+        } else {
+            None
+        };
+        Some(
+            json!({"minutes":minutes,"usedPercent":w["usedPercent"],"resetAt":w["resetAt"],
+            "at":seen, "carried":!w["observedAt"].is_null(),"fit":fit}),
+        )
     };
-    Some((
-        width,
-        json!([mode.label(), english, shell_light(), week, short]),
-    ))
+    let week = if s.scope == Scope::Short {
+        None
+    } else {
+        reading(10080, s.week_range.unwrap_or(60))
+    };
+    let short = if s.scope == Scope::Week {
+        None
+    } else {
+        reading(300, s.short_range.unwrap_or(120))
+    };
+    if week.is_none() && short.is_none() {
+        return None;
+    }
+    Some(
+        json!({"name":s.mode.label(),"english":s.english,"detail":s.detail,
+        "week":week,"short":short,"minute":at/60_000}),
+    )
 }
 
-fn values(app: &App, s: &Settings) -> Option<(f64, Value)> {
+fn values(app: &App, s: &Settings) -> Option<Value> {
     let snap = app.view();
-    let q = quota::display(&snap.quota, &app.credits.lock().unwrap().windows);
-    let buckets = q["buckets"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let target = if s.bucket.is_empty() {
-        s.mode.name()
-    } else {
-        &s.bucket
+    let mut content = {
+        let credits = app.credits.lock().unwrap();
+        let q = quota::display(&snap.quota, &credits.windows);
+        let buckets = q["buckets"].as_array()?;
+        let target = if s.bucket.is_empty() {
+            s.mode.name()
+        } else {
+            &s.bucket
+        };
+        let b = buckets
+            .iter()
+            .find(|v| text(&v["limitId"]) == target)
+            .or_else(|| buckets.first().filter(|_| s.bucket.is_empty()))?;
+        meter_content(s, b, now(), &snap.forecast, &credits.forecast)?
     };
-    let found = buckets.iter().find(|v| text(&v["limitId"]) == target);
-    let b = found
-        .or_else(|| buckets.first().filter(|_| s.bucket.is_empty()))
-        .unwrap_or(&Value::Null);
-    meter_content(s.mode, s.english, b, now())
+    content["light"] = json!(shell_light());
+    Some(content)
+}
+
+fn meter_html() -> String {
+    include_str!("../public/taskbar.html")
+        .replace("/*METER_CSS*/", include_str!("../public/meter.css"))
+        .replace("/*PROJECTION*/", include_str!("../public/projection.js"))
+        .replace("/*METER_JS*/", include_str!("../public/meter.js"))
 }
 
 pub struct Meter {
@@ -213,6 +277,8 @@ pub struct Meter {
     source: Arc<App>,
     settings: Settings,
     geometry: Arc<Mutex<Option<(Instant, Gap)>>>,
+    probe: thread::Thread,
+    foreground: Option<usize>,
     frame: Option<Frame>,
     next: Instant,
     rendered: Option<Value>,
@@ -244,7 +310,7 @@ impl Meter {
         window.set_ignore_cursor_events(true)?;
         let view = WebViewBuilder::new()
             .with_environment(parent.environment())
-            .with_html(include_str!("../public/taskbar.html"))
+            .with_html(meter_html())
             .with_transparent(true)
             .with_focused(false)
             .with_devtools(false)
@@ -265,7 +331,7 @@ impl Meter {
         let handle = Arc::downgrade(&geometry);
         // UI Automation runs on a separate COM thread. A slow shell must not
         // freeze the panel. The weak reference ends the probe on hide or quit.
-        thread::Builder::new()
+        let probe = thread::Builder::new()
             .name("taskbar-position".into())
             .spawn(move || {
                 let Ok(ui) = UIAutomation::new() else { return };
@@ -274,7 +340,7 @@ impl Meter {
                     if let Some(g) = handle.upgrade() {
                         *g.lock().unwrap() = found.map(|gap| (Instant::now(), gap))
                     }
-                    thread::sleep(Duration::from_secs(2));
+                    thread::park_timeout(Duration::from_secs(2));
                 }
             })?;
         Ok(Self {
@@ -284,6 +350,8 @@ impl Meter {
             source,
             settings,
             geometry,
+            probe: probe.thread().clone(),
+            foreground: None,
             frame: None,
             next: Instant::now(),
             rendered: None,
@@ -298,10 +366,21 @@ impl Meter {
         }
     }
     pub fn tick(&mut self) {
+        // Switching apps can change both the Start button position and the
+        // stacking order. Request a fresh measurement, without taking focus.
+        let front = win::HWND::GetForegroundWindow().map(|w| w.ptr() as usize);
+        if front != self.foreground {
+            self.foreground = front;
+            self.probe.unpark();
+            if self.frame.is_some() {
+                self.next = Instant::now() + Duration::from_millis(180);
+            }
+        }
         if Instant::now() < self.next {
             return;
         }
-        self.next = Instant::now() + Duration::from_millis(1500);
+        self.next =
+            Instant::now() + Duration::from_millis(if self.frame.is_none() { 500 } else { 1500 });
         let gap = self
             .geometry
             .lock()
@@ -310,9 +389,9 @@ impl Meter {
         let slot = gap.and_then(|(_, g)| {
             // Continue checking for the first observation while minimized.
             self.source.visible.store(now(), Ordering::Relaxed);
-            let (width, content) = values(&self.source, &self.settings)?;
+            let content = values(&self.source, &self.settings)?;
             Some((
-                g.place(self.window.scale_factor(), width)?,
+                g.place(self.window.scale_factor(), 256.)?,
                 g.tray_above,
                 content,
             ))
@@ -322,7 +401,7 @@ impl Meter {
             if self.rendered.as_ref() != Some(&v) || self.frame != frame {
                 let sent = self
                     .view
-                    .evaluate_script(&format!("window.paintLimits?.(...{v})"))
+                    .evaluate_script(&format!("window.paintLimits?.({v})"))
                     .is_ok();
                 self.rendered = (sent && self.frame.is_some()).then_some(v);
             }
@@ -357,9 +436,7 @@ impl Meter {
                 return;
             }
             self.rendered = None;
-            let _ = self
-                .view
-                .evaluate_script("window.paintLimits?.('',false,null,null,null)");
+            let _ = self.view.evaluate_script("window.paintLimits?.(null)");
         }
         self.frame = frame;
     }
@@ -380,24 +457,100 @@ mod tests {
         let f = gap.place(1.75, 157.).unwrap();
         assert!(f.x > 277 && f.x + (f.w as i32) < 737 && f.y >= 1516 && f.y + (f.h as i32) <= 1600);
         assert!(Gap { right: 400, ..gap }.place(1.75, 157.).is_none());
+        let compact = Gap {
+            left: 158,
+            right: 399,
+            top: 900,
+            bottom: 948,
+            ..gap
+        };
+        let f = compact.place(1., 256.).unwrap();
+        assert_eq!((f.x, f.y, f.w, f.h), (164, 904, 229, 40));
+        assert!(
+            Gap {
+                right: 249,
+                ..compact
+            }
+            .place(1., 256.)
+            .is_none()
+        );
     }
     #[test]
     fn separate_durations_remain_unknown_when_missing_or_expired() {
         let q = json!({"time":5000,"primary":{"minutes":10080,"usedPercent":33,"resetAt":50},
             "secondary":{"minutes":300,"usedPercent":100,"resetAt":7}});
-        assert_eq!(balance(&q, 10080, 6000), Some((67, false)));
-        assert_eq!(balance(&q, 300, 6000), Some((0, false)));
-        assert_eq!(balance(&q, 300, 7000), None);
-        assert_eq!(balance(&q, 60, 6000), None);
-        let (both, duo) = meter_content(Mode::Codex, false, &q, 6000).unwrap();
-        let (one, single) = meter_content(Mode::Codex, false, &q, 7000).unwrap();
-        assert!(one < both && single[4].is_null());
-        assert_eq!(duo[4][0], 0);
-        assert!(meter_content(Mode::Codex, false, &q, 50000).is_none());
+        let logs = Series::default();
+        let mut s = Settings::from_message(
+            r#"{"enabled":true,"mode":"codex","english":false,"bucket":"codex"}"#,
+        )
+        .unwrap();
+        let content = |s: &Settings, b: &Value, t| meter_content(s, b, t, &logs, &logs);
+        let duo = content(&s, &q, 6000).unwrap();
+        assert_eq!(duo["week"]["usedPercent"], 33);
+        assert_eq!(duo["short"]["usedPercent"], 100);
+        assert!(content(&s, &q, 7000).unwrap()["short"].is_null());
+        assert!(content(&s, &q, 50000).is_none());
+        s.scope = Scope::Short;
+        assert!(content(&s, &q, 7000).is_none());
+        assert!(content(&s, &q, 6000).unwrap()["week"].is_null());
+        s.mode = Mode::Dsh;
         let short = json!({"time":5000,"primary":{"minutes":300,"usedPercent":0}});
-        let (_, item) = meter_content(Mode::Dsh, false, &short, 6000).unwrap();
-        assert!(item[3].is_null());
-        assert_eq!(item[4][0], 100);
-        assert_eq!(item[0], "DeepSeek Harness");
+        let item = content(&s, &short, 6000).unwrap();
+        assert!(item["week"].is_null());
+        assert_eq!(item["short"]["usedPercent"], 0);
+        assert_eq!(item["name"], "DeepSeek Harness");
+        assert!(content(&s, &short, 4999).is_none());
+    }
+    #[test]
+    fn selected_fit_is_the_same_as_the_overview_and_keeps_updating_while_minimized() {
+        let mut cfg = json!({"enabled":true,"mode":"codex","english":false,"bucket":"codex",
+            "detail":"time","scope":"all","weekRange":15,"shortRange":60});
+        let s = Settings::from_message(&cfg.to_string()).unwrap();
+        for (key, invalid) in [
+            ("shortRange", json!(720)),
+            ("weekRange", json!(11)),
+            ("scope", json!("other")),
+            ("detail", json!("invalid")),
+        ] {
+            let mut bad = cfg.clone();
+            bad[key] = invalid;
+            assert!(Settings::from_message(&bad.to_string()).is_none());
+        }
+        let mut logs = Series::default();
+        let mut account = Series::default();
+        let mut b = Value::Null;
+        for i in 0..=12 {
+            let t = 60_000 * (i * 5 + 1);
+            b = json!({"time":t,"limitId":"codex",
+              "primary":{"minutes":300,"usedPercent":i,"resetAt":7200},
+              "secondary":{"minutes":10080,"usedPercent":if i>9 {i*2-9}else{i},"resetAt":86400}});
+            if i % 2 == 0 {
+                logs.add(&b, t);
+            } else {
+                account.add(&b, t);
+            }
+        }
+        let at = 3_660_000;
+        let mut status = json!({"buckets":[b]});
+        logs.attach(&mut status, &account, at);
+        let body = meter_content(&s, &b, at, &logs, &account).unwrap();
+        assert_eq!(
+            body["week"]["fit"],
+            status["buckets"][0]["secondary"]["forecasts"][0]
+        );
+        assert_eq!(
+            body["short"]["fit"],
+            status["buckets"][0]["primary"]["forecasts"][2]
+        );
+        assert_eq!(body["week"]["fit"]["perHour"], 24.);
+        assert_eq!(body["short"]["fit"]["perHour"], 12.);
+        assert!(
+            meter_content(&s, &b, at + 900_000, &logs, &account).unwrap()["week"]["fit"].is_null()
+        );
+        cfg["scope"] = json!("week");
+        cfg["detail"] = json!("balance");
+        let s = Settings::from_message(&cfg.to_string()).unwrap();
+        let body = meter_content(&s, &b, at, &logs, &account).unwrap();
+        assert!(body["week"]["fit"].is_null() && body["short"].is_null());
     }
 }

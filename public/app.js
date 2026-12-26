@@ -507,5 +507,6 @@ for (const id of ['speedChart','historyChart']) {
   });
 }
 document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)poll();});
+DeskUpdates.init(()=>data);
 let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(data){drawSpeed();drawHistory();}},150);});
 poll();

@@ -142,6 +142,7 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
         .with_new_window_req_handler(move |url, _| {
             if matches!(url.as_str(),
                 "https://developers.openai.com/api/docs/pricing" |
+                "https://github.com/hoffmanimp/codex-usage-desk/releases/latest" |
                 "https://developers.openai.com/api/docs/deprecations")
                 || matches!(url.strip_prefix(&base), Some("readme" | "readme.zh"))
             {

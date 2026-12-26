@@ -10,10 +10,11 @@ const DeskModes = (() => {
   const root=document.documentElement;
   root.dataset.agent=mode;
   let chosen='',lastMessage='';
-  function meter(next=chosen){
+  function meter(next=chosen,reading){
     if(!window.ipc?.postMessage)return;
     chosen=next;
-    const message=JSON.stringify({enabled:$('meterEnabled').checked,mode,bucket:chosen,
+    const options=DeskMeterSettings.update(chosen,reading);
+    const message=JSON.stringify({...options,enabled:$('meterEnabled').checked,mode,bucket:chosen,
       english:I18n.lang==='en'});
     if(message!==lastMessage){window.ipc.postMessage(message);lastMessage=message;}
   }
@@ -62,6 +63,19 @@ const DeskModes = (() => {
     document.addEventListener('focusin',outside);
     window.addEventListener('blur',()=>toggle(false));
   }
+  function quotaMenu(button,menu,select) {
+    function position(){
+      if(menu.hidden)return;
+      const r=button.getBoundingClientRect(),h=menu.offsetHeight,w=menu.offsetWidth;
+      const above=innerHeight-r.bottom<h+14 && r.top>h+14;
+      menu.style.top=Math.max(8,Math.min(innerHeight-h-8,above?r.top-h-7:r.bottom+7))+'px';
+      menu.style.left=Math.max(8,Math.min(innerWidth-w-8,r.right-w))+'px';
+      menu.style.transformOrigin=above?'right bottom':'right top';
+    }
+    window.addEventListener('resize',position);
+    window.addEventListener('scroll',position,{passive:true});
+    choiceMenu(button,menu,select,position);
+  }
   $('agentName').textContent=names[mode];
   for(const item of $('agentMenu').querySelectorAll('[data-mode]')){
     item.setAttribute('aria-checked',String(item.dataset.mode===mode));
@@ -96,6 +110,7 @@ const DeskModes = (() => {
     }
     const option=$('meterOption'),toggle=$('meterEnabled');
     option.hidden=!window.ipc?.postMessage;
+    if(!option.hidden)DeskMeterSettings.init(names[mode]);
     toggle.checked=read('desk.showQuota','on')==='on';
     toggle.addEventListener('change',()=>{
       try{localStorage.setItem('desk.showQuota',toggle.checked?'on':'off');}catch{}
@@ -112,5 +127,5 @@ const DeskModes = (() => {
       :mode==='claude'?I18n.t('等待 Claude Code 会话。订阅额度可由状态栏接入。'):I18n.t('等待当前智能体写入新的会话记录。');
     $('snapshotLabel').title=I18n.t('仅统计当前智能体的本机响应记录');
   }
-  return {mode,codex,key,url,meter,summary,choiceMenu};
+  return {mode,codex,key,url,meter,summary,choiceMenu,quotaMenu};
 })();

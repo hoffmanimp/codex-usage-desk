@@ -80,7 +80,8 @@ const DeskQuota = (() => {
     buckets=buckets.filter(q=>q.limitId!=='unidentified'||q.time>=newestKnown);
     const noAccountWindows=data.resetCredits?.quotaCheckedAt&&!data.resetCredits.quotaReturned;
     if(!buckets.length){
-      $('quotaBucket').hidden=true;DeskModes.meter('');
+      $('quotaBucket').hidden=true;DeskModes.meter('',null);
+      DeskForecast.render($('quotaCurrent'),null,[],data.now);
       $('quotaCurrent').innerHTML=I18n.t('<p class="quota-empty">尚未收到额度观测</p>');
       $('quotaFreshness').textContent=noAccountWindows?I18n.t('账户未返回额度数据'):DeskModes.codex?I18n.t('等待新日志，或点击查询额度'):I18n.t('当前模式暂无额度记录，不根据用量推算。');
       $('quotaHistoryButton').disabled=true;return;
@@ -88,17 +89,30 @@ const DeskQuota = (() => {
     const q=buckets.find(q=>q.limitId===(chosenBucket||data.quota?.limitId))||buckets[0];
     const options=buckets.map(q=>`<option value="${esc(q.limitId)}">${esc(bucketName(q))} · ${esc(windows(q).map(l=>windowName(l.minutes)).join(' / '))}</option>`).join('');
     if($('quotaBucket').innerHTML!==options)$('quotaBucket').innerHTML=options;
-    DeskModes.meter(q.limitId);$('quotaBucket').value=q.limitId;$('quotaBucket').hidden=buckets.length<2;
+    $('quotaBucket').value=q.limitId;$('quotaBucket').hidden=buckets.length<2;
     $('quotaHistoryButton').disabled=false;
-    $('quotaCurrent').innerHTML=windows(q).map(l=>{
+    const root=$('quotaCurrent'),limits=windows(q);
+    if(root.childElementCount!==limits.length||!root.firstElementChild?.classList.contains('quota-window')){
+      root.replaceChildren(...limits.map(()=>{
+        const col=document.createElement('div');
+        col.className='quota-window';
+        col.append(document.createElement('div'));
+        return col;
+      }));
+    }
+    for(const [i,l] of limits.entries()){
       const at=l.observedAt??q.time,v=limitView(l,at,data.now);
       const previous=l.observedAt?I18n.tpl`<div class="quota-previous">上次记录 · ${date(at)}</div>`:'';
-      return I18n.tpl`<div class="quota-window${v.expired?' quota-expired':''}"><div class="quota-line"><span>${esc(windowName(l.minutes))}</span><strong>${v.remaining==null?I18n.t('待更新'):percent(v.remaining)}</strong></div><div class="quota-bar" aria-hidden="true"><i style="width:${v.previousRemaining}%"></i></div><div class="quota-reset"><span title="北京时间">${esc(v.resetText)}</span>${v.expired?I18n.tpl`<span>上次剩余 ${percent(v.previousRemaining)}</span>`:''}</div>${v.countdown?`<div class="quota-countdown">${esc(v.countdown)}</div>`:''}${previous}</div>`;
-    }).join('');
+      const col=root.children[i];
+      col.classList.toggle('quota-expired',v.expired);
+      col.firstElementChild.innerHTML=I18n.tpl`<div class="quota-line"><span>${esc(windowName(l.minutes))}</span><strong>${v.remaining==null?I18n.t('待更新'):percent(v.remaining)}</strong></div><div class="quota-bar" aria-hidden="true"><i style="width:${v.previousRemaining}%"></i></div><div class="quota-reset"><span title="北京时间">${esc(v.resetText)}</span>${v.expired?I18n.tpl`<span>上次剩余 ${percent(v.previousRemaining)}</span>`:''}</div>${v.countdown?`<div class="quota-countdown">${esc(v.countdown)}</div>`:''}${previous}`;
+    }
+    DeskForecast.render(root,q,limits,data.now);
+    DeskModes.meter(q.limitId,q);
     const recent=q.account?I18n.tpl`账户查询 · ${age(q.time,data.now)}`:I18n.tpl`${age(q.time,data.now)}观测`;
     const state=data.collector?.paused?I18n.t('采集已暂停'):data.now-q.time>=GAP?I18n.t('较久未更新'):'';
-    $('quotaFreshness').textContent=[bucketName(q),recent,state,noAccountWindows?I18n.t('账户未返回额度数据'):shortStatus(q)].filter(Boolean).join(' · ');
-    $('quotaFreshness').title=I18n.tpl`观测时间 ${date(q.time)}（北京时间）`;
+    $('quotaFreshness').textContent=[bucketName(q),recent,state,noAccountWindows?I18n.t('账户未返回额度数据'):''].filter(Boolean).join(' · ');
+    $('quotaFreshness').title=[I18n.tpl`观测时间 ${date(q.time)}（北京时间）`,shortStatus(q)].filter(Boolean).join(' · ');
     $('quotaWarning').hidden=!data.quotaStatus?.error;
     $('quotaWarning').textContent=data.quotaStatus?.error?I18n.t('额度历史暂不可用，当前观测及用量采集继续更新。'):'';
   }

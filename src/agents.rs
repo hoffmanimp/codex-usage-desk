@@ -690,6 +690,7 @@ fn collect(app: &App) -> Result<()> {
                 hourly,
                 stats: status,
                 quota: q.status(),
+                forecast: q.forecast.clone(),
                 ready: failed == 0,
                 last_changed: 0,
                 pending: false,

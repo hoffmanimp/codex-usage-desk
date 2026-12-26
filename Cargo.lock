@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "codex-usage-desk"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -279,6 +279,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

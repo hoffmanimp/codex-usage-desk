@@ -139,7 +139,23 @@ span[data-i18n] {display:contents; font:inherit}
   #agentMode,.agent-menu button {transition:background-color .16s ease,color .16s ease}
 }
 @keyframes open-agent {from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
-#meterOption:not([hidden]) {display:flex;justify-content:space-between;gap:12px;align-items:center;padding:0 3px 12px;margin-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
+#meterOption:not([hidden]) {display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;padding:0 3px 10px;margin-bottom:8px;border-bottom:1px solid var(--line);font-size:13px}
+#meterOption label {cursor:pointer}
+#meterConfigure {grid-column:1/-1;justify-content:space-between}
+#meterConfigure span:last-child {font-size:19px;line-height:1}
+#meterDialog {width:min(460px,94vw)}
+#meterDialog .dialog-content {padding-block:20px;max-height:59vh}
+.meter-sample {background:var(--panel2);border-radius:16px;display:grid;place-items:center;min-height:72px;text-align:center;font-size:13px;color:var(--muted)}
+#meterPreview {width:256px;height:40px;display:flex;align-items:center;justify-content:center}
+#meterPreview:empty {display:none}
+.meter-group {margin:18px 0}
+.meter-heading,.meter-range label {font-weight:500;font-size:14px}
+.meter-group .segmented {display:grid;grid-template-columns:repeat(3,1fr);margin-top:8px}
+.meter-group .segmented button {font-size:13px;padding:7px 4px}
+.meter-range {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
+.meter-range select {padding:6px 31px 6px 12px;min-height:32px;background-color:var(--control);border-radius:20px;min-width:168px}
+.meter-info {font-size:12px;color:var(--dim);line-height:1.65;margin-top:14px}
+.meter-info:empty {display:none}
 #meterEnabled {appearance:none;width:34px;height:20px;padding:3px;border-radius:16px;background:var(--dim);cursor:pointer;transition:background .2s}
 #meterEnabled::after {content:"";display:block;width:14px;height:14px;border-radius:50%;background:white;transition:transform .18s}
 #meterEnabled:checked {background:#27ac66}
@@ -199,6 +215,36 @@ span[data-i18n] {display:contents; font:inherit}
 .quota-footer {display:flex;align-items:baseline;justify-content:space-between;gap:5px 12px;margin-top:7px;flex-wrap:wrap}
 .quota-footer .quota-freshness {margin:0;flex:1 1 158px}
 #quotaHistoryButton {white-space:nowrap;font-size:12px;margin-left:auto}
+.quota-forecast {
+  margin-top:11px;padding-top:10px;border-top:1px solid var(--line-soft);
+  font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums
+}
+.forecast-top,.forecast-line,.update-row {
+  display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 8px
+}
+.forecast-top button {
+  display:inline-flex;align-items:center;gap:3px;background:var(--control);color:var(--text);
+  padding:4px 8px 4px 10px;border-radius:30px;font-size:12px;font-weight:500;line-height:1.5
+}
+.forecast-top button:is(:hover,[aria-expanded=true]) {background:var(--line)}
+.forecast-top .glyph {height:13px;width:13px;stroke-width:2.2;color:var(--muted)}
+.forecast-top button[aria-expanded=true] .glyph {transform:rotate(180deg)}
+.forecast-line {margin-top:5px;align-items:baseline;gap:2px 6px}
+.forecast-line strong {font-size:14px;line-height:1.45;font-weight:600;color:var(--text)}
+.forecast-line span {white-space:nowrap}
+.forecast-early .forecast-line strong {color:var(--amber)}
+.quota-forecast p {margin-top:2px;color:var(--dim)}
+.forecast-menu {width:202px}
+.forecast-heading {padding:8px 12px 6px;font-size:12px;color:var(--dim)}
+.update-row {border-top:1px solid var(--line-soft);margin-top:15px;padding:12px 3px 0;color:var(--muted);font-size:13px}
+#updateDialog {width:min(540px,94vw)}
+#updateDialog .dialog-content {max-height:60vh}
+.update-versions {display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:7px;color:var(--muted);font-size:13px}
+#releaseNotes {
+  background:var(--panel2);border-radius:15px;padding:16px 18px;margin-top:18px;
+  white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:13px;color:var(--muted)
+}
+.update-info {margin-top:16px;font-size:12px;color:var(--dim)}
 @media(prefers-reduced-motion:no-preference) {
   #quotaInterval .glyph {transition:transform .2s ease}
   #quotaRefresh.updating .glyph {animation:turn 1s linear infinite}

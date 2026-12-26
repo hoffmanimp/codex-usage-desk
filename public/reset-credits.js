@@ -32,17 +32,7 @@ const DeskResetCredits = (() => {
       item.textContent=n?I18n.tpl`${n} 分钟`:intervalLabel(n);
       menu.append(item);
     }
-    function position(){
-      if(menu.hidden)return;
-      const r=button.getBoundingClientRect(),h=menu.offsetHeight,w=menu.offsetWidth;
-      const above=innerHeight-r.bottom<h+14 && r.top>h+14;
-      menu.style.top=Math.max(8,Math.min(innerHeight-h-8,above?r.top-h-7:r.bottom+7))+'px';
-      menu.style.left=Math.max(8,Math.min(innerWidth-w-8,r.right-w))+'px';
-      menu.style.transformOrigin=above?'right bottom':'right top';
-    }
-    window.addEventListener('resize',position);
-    window.addEventListener('scroll',position,{passive:true});
-    DeskModes.choiceMenu(button,menu,async item=>{
+    DeskModes.quotaMenu(button,menu,async item=>{
       const n=Number(item.dataset.minutes);
       if(saving||!nonce||!intervals.includes(n)||(n===status.refresh?.minutes&&!status.refresh.configError))return;
       saving=true;saveError='';paint();
@@ -53,7 +43,7 @@ const DeskResetCredits = (() => {
       }catch{
         saveError=I18n.t('未能保存刷新间隔，请重试。');
       }finally{saving=false;paint();}
-    },position);
+    });
     $('quotaActions').hidden=false;
   }
   function paintInterval(){

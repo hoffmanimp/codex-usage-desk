@@ -196,6 +196,7 @@ async fn run_history(cfg: &Config, start: i64) -> Result<Value> {
 
 #[derive(Default)]
 pub struct Credits {
+    pub forecast: crate::forecast::Series,
     pub refresh: crate::refresh::Schedule,
     pub windows: Vec<Value>,
     quota_checked: Option<i64>,
@@ -286,6 +287,9 @@ impl Credits {
                         c.error = Some("invalid_response");
                         return;
                     };
+                    for q in &reading.windows {
+                        c.forecast.add(q, reading.at);
+                    }
                     c.windows = reading.windows;
                     c.quota_checked = Some(reading.at);
                     c.count = count;

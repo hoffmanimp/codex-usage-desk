@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title data-i18n="Codex 用量工作台">Codex 用量工作台</title><meta name="description" content="本地查看 Codex token、缓存、费用估算与模型输出速度。" data-i18n-content="本地查看 Codex token、缓存、费用估算与模型输出速度。">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/modes.js" defer></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><link rel="stylesheet" href="/clarity.css"><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/series.js" defer></script><script src="/app.js" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/modes.js" defer></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><link rel="stylesheet" href="/clarity.css"><link rel="stylesheet" href="/meter.css"><script src="/projection.js" defer></script><script src="/meter.js" defer></script><script src="/meter-settings.js" defer></script><script src="/forecast.js" defer></script><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/series.js" defer></script><script src="/updates.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body>
 
@@ -48,10 +48,20 @@
           <svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="m7 10 5 5 5-5"/></svg>
         </button>
         <div id="activityMenu" class="activity-menu" hidden>
-          <label id="meterOption" hidden><span data-i18n="任务栏显示剩余额度">任务栏显示剩余额度</span><input id="meterEnabled" type="checkbox" role="switch"></label>
+          <div id="meterOption" hidden>
+            <label for="meterEnabled" data-i18n="任务栏显示剩余额度">任务栏显示剩余额度</label>
+            <input id="meterEnabled" type="checkbox" role="switch">
+            <button id="meterConfigure" class="text-button" type="button" aria-haspopup="dialog" aria-controls="meterDialog">
+              <span data-i18n="任务栏设置">任务栏设置</span><span aria-hidden="true">›</span>
+            </button>
+          </div>
           <div id="collectionNote" class="activity-note" hidden></div>
           <div class="resource-line"><span><span data-i18n="采集 CPU">采集 CPU</span></span><b id="cpu">—</b></div><div class="resource-line"><span><span data-i18n="面板内存">面板内存</span></span><b id="memory">—</b></div><button id="pauseBtn" class="button secondary"><span data-i18n="暂停采集">暂停采集</span></button>
-              <a class="nav-item" href="/readme" target="_blank" rel="noreferrer" aria-label="使用说明 README" data-i18n-aria-label="使用说明 README"><span data-i18n=" 使用说明"> 使用说明</span></a>
+          <div class="update-row">
+            <span id="appVersion"></span>
+            <button type="button" id="checkUpdate" class="text-button" aria-haspopup="dialog" aria-controls="updateDialog" disabled data-i18n="检查更新">检查更新</button>
+          </div>
+          <a class="nav-item" href="/readme" target="_blank" rel="noreferrer" aria-label="使用说明 README" data-i18n-aria-label="使用说明 README"><span data-i18n=" 使用说明"> 使用说明</span></a>
         </div>
       </div>
       <div class="language-control">
@@ -212,6 +222,60 @@
   </div>
 </dialog>
 <dialog id="priceDialog" aria-labelledby="priceDialogTitle"><div class="dialog-head"><h2 id="priceDialogTitle"><span data-i18n="历史价格版本">历史价格版本</span></h2><button class="icon-button" id="closePriceDialog" aria-label="关闭价格历史" data-i18n-aria-label="关闭价格历史">×</button></div><div class="dialog-content"><label for="priceVersionSelect"><span data-i18n="选择版本">选择版本</span></label><select id="priceVersionSelect"></select><div id="priceVersionInfo" class="pricing-message"></div><div class="pricing-filters"><input id="priceModelSearch" type="search" placeholder="筛选模型，如 63a" aria-label="筛选价表模型" data-i18n-placeholder="筛选模型，如 63a" data-i18n-aria-label="筛选价表模型"><label><input id="priceLongContext" type="checkbox"><span data-i18n=" 长上下文价格"> 长上下文价格</span></label></div><div class="price-rates-scroll" id="priceRates"></div><p id="priceChanges" class="pricing-message"></p><div class="pricing-details"><span id="priceNext"></span><span id="priceVersion"></span><a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noreferrer"><span data-i18n="官方价表 ↗">官方价表 ↗</span></a><a href="https://developers.openai.com/api/docs/deprecations" target="_blank" rel="noreferrer"><span data-i18n="下架公告 ↗">下架公告 ↗</span></a></div></div></dialog>
+<dialog id="meterDialog" aria-labelledby="meterHeading">
+  <div class="dialog-head">
+    <h2 id="meterHeading" data-i18n="任务栏设置">任务栏设置</h2>
+    <button type="button" id="closeMeter" class="icon-button" aria-label="关闭任务栏设置" data-i18n-aria-label="关闭任务栏设置">×</button>
+  </div>
+  <div class="dialog-content">
+    <div class="meter-sample"><div id="meterPreview"></div><span id="meterUnavailable" hidden></span></div>
+    <div class="meter-group">
+      <div class="meter-heading" id="scopeHeading" data-i18n="显示范围">显示范围</div>
+      <div class="segmented compact" id="meterScope" role="group" aria-labelledby="scopeHeading">
+        <button type="button" data-value="all" data-i18n="自动">自动</button>
+        <button type="button" data-value="week" data-i18n="仅周额度">仅周额度</button>
+        <button type="button" data-value="short" data-i18n="仅五小时">仅五小时</button>
+      </div>
+    </div>
+    <div class="meter-group">
+      <div class="meter-heading" id="detailHeading" data-i18n="显示内容">显示内容</div>
+      <div class="segmented compact" id="meterDetail" role="group" aria-labelledby="detailHeading">
+        <button type="button" data-value="time" data-i18n="预计时长">预计时长</button>
+        <button type="button" data-value="rate" data-i18n="消耗速度">消耗速度</button>
+        <button type="button" data-value="balance" data-i18n="仅余额">仅余额</button>
+      </div>
+    </div>
+    <div class="meter-range" id="weekRow">
+      <label for="meterWeek" data-i18n="周额度拟合范围">周额度拟合范围</label>
+      <select id="meterWeek"></select>
+    </div>
+    <div class="meter-range" id="shortRow">
+      <label for="meterShort" data-i18n="五小时拟合范围">五小时拟合范围</label>
+      <select id="meterShort"></select>
+    </div>
+    <p class="meter-info" id="meterHelp"></p>
+  </div>
+  <div class="dialog-foot">
+    <button type="button" class="text-button" id="meterDefaults" data-i18n="恢复默认">恢复默认</button>
+    <button type="button" class="button" id="meterDone" data-i18n="完成">完成</button>
+  </div>
+</dialog>
+<dialog id="updateDialog" aria-labelledby="updateHeading">
+  <div class="dialog-head">
+    <h2 id="updateHeading" data-i18n="应用更新">应用更新</h2>
+    <button type="button" id="closeUpdateDialog" class="icon-button" aria-label="关闭应用更新" data-i18n-aria-label="关闭应用更新">×</button>
+  </div>
+  <div class="dialog-content">
+    <h3 id="updateStatus" role="status"></h3>
+    <div class="update-versions"><span id="installedVersion"></span><span id="publishedVersion"></span></div>
+    <div id="releaseNotes" hidden tabindex="0" aria-label="发布说明" data-i18n-aria-label="发布说明"></div>
+    <p class="update-info" data-i18n="仅查询 GitHub 公开版本，不会自动下载或安装。">仅查询 GitHub 公开版本，不会自动下载或安装。</p>
+  </div>
+  <div class="dialog-foot">
+    <button type="button" class="button secondary" id="retryUpdate" data-i18n="重新检查">重新检查</button>
+    <a id="releaseLink" class="button" target="_blank" rel="noreferrer" href="https://github.com/hoffmanimp/codex-usage-desk/releases/latest" hidden></a>
+  </div>
+</dialog>
 <dialog id="quotaDialog" aria-labelledby="quotaDialogTitle">
   <div class="dialog-head"><h2 id="quotaDialogTitle"><span data-i18n="额度变化">额度变化</span></h2><button class="icon-button" id="closeQuotaDialog" aria-label="关闭额度历史" data-i18n-aria-label="关闭额度历史">×</button></div>
   <div class="dialog-content"><div class="quota-history-controls"><label class="sr-only" for="quotaHistoryDays"><span data-i18n="额度历史范围">额度历史范围</span></label><select id="quotaHistoryDays"><option value="1" data-i18n="近 24 小时">近 24 小时</option><option value="7" selected data-i18n="近 7 天">近 7 天</option><option value="30" data-i18n="近 30 天">近 30 天</option></select><button class="button secondary" id="quotaHistoryRefresh"><span data-i18n="刷新 ↻">刷新 ↻</span></button></div>
