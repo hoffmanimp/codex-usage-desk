@@ -179,3 +179,33 @@ span[data-i18n] {display:contents; font:inherit}
   html:lang(en)[data-agent=dsh] #activityButton .status-pill {font-size:0;gap:0}
   html:lang(en)[data-agent=dsh] #activityButton {gap:8px}
 }
+/* Account refresh is independent of the local display update interval. */
+.quota-actions {display:flex;align-items:center;gap:5px}
+#quotaInterval,#quotaRefresh {
+  display:inline-flex;align-items:center;justify-content:center;height:30px;min-height:30px;
+  border-radius:18px;color:var(--text);font:500 12px/1 var(--font);white-space:nowrap
+}
+#quotaInterval {gap:5px;padding:0 9px 0 12px;background:var(--control)}
+#quotaInterval .glyph {width:14px;height:14px;color:var(--muted);stroke-width:2.2}
+#quotaInterval[aria-expanded=true] .glyph {transform:rotate(180deg)}
+#quotaRefresh {width:30px;padding:0;background:transparent;color:var(--blue)}
+#quotaRefresh .glyph {width:17px;height:17px;stroke-width:2}
+#quotaRefresh:hover:not(:disabled),#quotaInterval:is(:hover,[aria-expanded=true]) {background:var(--line)}
+.quota-menu {position:fixed;top:0;left:0;z-index:22;width:184px;max-height:calc(100vh - 16px);overflow:auto;font-size:13px}
+#quotaIntervalHeading {padding:8px 12px 6px;font-size:12px;color:var(--dim)}
+.quota-menu button {height:36px;border-radius:12px}
+.quota-menu [data-minutes="0"] {margin-top:4px}
+.quota-menu [data-minutes="0"]::before {content:"";position:absolute;inset:-3px 10px auto;height:1px;background:var(--line-soft)}
+.quota-footer {display:flex;align-items:baseline;justify-content:space-between;gap:5px 12px;margin-top:7px;flex-wrap:wrap}
+.quota-footer .quota-freshness {margin:0;flex:1 1 158px}
+#quotaHistoryButton {white-space:nowrap;font-size:12px;margin-left:auto}
+@media(prefers-reduced-motion:no-preference) {
+  #quotaInterval .glyph {transition:transform .2s ease}
+  #quotaRefresh.updating .glyph {animation:turn 1s linear infinite}
+}
+@media(min-width:841px) and (max-width:1240px) {
+  html:lang(en) .quota-heading {column-gap:6px}
+  html:lang(en) .quota-heading h3 {font-size:16px;letter-spacing:-.025em}
+  html:lang(en) .quota-actions {gap:2px}
+  html:lang(en) #quotaInterval {padding-inline:9px 7px;gap:3px}
+}

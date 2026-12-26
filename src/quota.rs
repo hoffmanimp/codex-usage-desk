@@ -50,6 +50,31 @@ fn observed(q: &Value, w: &Value) -> i64 {
     w["observedAt"].as_i64().unwrap_or_else(|| stamp(q))
 }
 
+// Both windows must be fresh in the same log bucket. A carried reading
+// keeps its own timestamp even if a weekly update just arrived.
+pub fn fresh_until(status: &Value, id: &str, at: i64, interval: i64) -> Option<i64> {
+    let q = status["buckets"]
+        .as_array()?
+        .iter()
+        .find(|b| b["limitId"] == id)?;
+    let mut until = at + interval;
+    for minutes in [300., 10080.] {
+        let w = SLOTS
+            .iter()
+            .map(|&slot| &q[slot])
+            .find(|w| w["minutes"].as_f64() == Some(minutes))?;
+        let seen = observed(q, w);
+        if !(0.0..=100.0).contains(&w["usedPercent"].as_f64()?) || seen <= 0 || seen > at {
+            return None;
+        }
+        until = until.min(seen + interval);
+        if let Some(reset) = w["resetAt"].as_f64() {
+            until = until.min((reset * 1000.) as i64);
+        }
+    }
+    (until > at).then_some(until)
+}
+
 // A weekly-only update can move the week into the primary slot. Match
 // durations, never slot names. Retain the original time on a carried reading.
 fn merge_windows(current: &mut Value, other: &Value) {
@@ -160,7 +185,7 @@ pub fn account_windows(result: &Value, at: i64) -> Vec<Value> {
         .collect()
 }
 
-// Manual reads live in memory only. Log history always uses the original
+// Account readings live in memory only. Log history always uses the original
 // snapshot, even while the dashboard displays a newer account reading.
 pub fn display(status: &Value, account: &[Value]) -> Value {
     let mut out = if status.is_object() {

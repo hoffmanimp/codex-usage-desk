@@ -10,13 +10,72 @@ const DeskResetCredits = (() => {
     return { value: known ? I18n.tpl`${status.count} 次` : '—', disabled: !!status.running || now < (status.manualAvailableAt || 0),
       message: errors[status.error] || (status.updatedAt && !known ? I18n.t('服务暂未提供重置卡次数。') : '') };
   }
-  if (typeof document === 'undefined') return { view };
+  const intervals=[1,3,5,10,30,0];
+  function intervalLabel(minutes) {
+    return minutes===0?I18n.t('仅手动'):I18n.tpl`每 ${minutes} 分钟`;
+  }
+  if (typeof document === 'undefined') return { view,intervals,intervalLabel };
   const $ = id => document.getElementById(id);
   const date = at => new Date(at).toLocaleString(I18n.locale,{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
   let initialized=false, status={}, nonce=null, now=Date.now(), pending=false, actionError='';
+  let saving=false,saveError='',paused=false;
+  const clock=at=>new Intl.DateTimeFormat(I18n.locale,{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Shanghai'}).format(at);
   function apply(next) { if(next && (next.observedAt || 0) >= (status.observedAt || 0)) status=next; }
+  function initIntervals(){
+    const button=$('quotaInterval'),menu=$('quotaIntervalMenu');
+    for (const n of intervals){
+      const item=document.createElement('button');
+      item.type='button';
+      item.tabIndex=-1;
+      item.setAttribute('role','menuitemradio');
+      item.dataset.minutes=String(n);
+      item.textContent=n?I18n.tpl`${n} 分钟`:intervalLabel(n);
+      menu.append(item);
+    }
+    function position(){
+      if(menu.hidden)return;
+      const r=button.getBoundingClientRect(),h=menu.offsetHeight,w=menu.offsetWidth;
+      const above=innerHeight-r.bottom<h+14 && r.top>h+14;
+      menu.style.top=Math.max(8,Math.min(innerHeight-h-8,above?r.top-h-7:r.bottom+7))+'px';
+      menu.style.left=Math.max(8,Math.min(innerWidth-w-8,r.right-w))+'px';
+      menu.style.transformOrigin=above?'right bottom':'right top';
+    }
+    window.addEventListener('resize',position);
+    window.addEventListener('scroll',position,{passive:true});
+    DeskModes.choiceMenu(button,menu,async item=>{
+      const n=Number(item.dataset.minutes);
+      if(saving||!nonce||!intervals.includes(n)||(n===status.refresh?.minutes&&!status.refresh.configError))return;
+      saving=true;saveError='';paint();
+      try {
+        const response=await fetch('/api/quota/interval?minutes='+n,{method:'POST',headers:{'x-desk-token':nonce},signal:AbortSignal.timeout(6000)});
+        if(!response.ok)throw Error('setting_failed');
+        apply((await response.json()).resetCredits);
+      }catch{
+        saveError=I18n.t('未能保存刷新间隔，请重试。');
+      }finally{saving=false;paint();}
+    },position);
+    $('quotaActions').hidden=false;
+  }
+  function paintInterval(){
+    const plan=status.refresh,button=$('quotaInterval');
+    const value=plan?.minutes??0;
+    const label=intervalLabel(value);
+    if($('quotaIntervalLabel').textContent!==label)$('quotaIntervalLabel').textContent=label;
+    button.disabled=saving||!plan||!nonce;
+    for(const option of $('quotaIntervalMenu').querySelectorAll('[data-minutes]')){
+      option.setAttribute('aria-checked',String(Number(option.dataset.minutes)===value));
+    }
+    const next=plan?.nextAt&&!paused?I18n.tpl`下次检查 ${clock(plan.nextAt)}`:'';
+    button.title=[I18n.t('额度自动刷新'),next,paused?I18n.t('采集已暂停'):value?I18n.t('优先读取本机日志，额度缺失或过期时只读查询账户。'):label].filter(Boolean).join(' · ');
+    const note=$('quotaIntervalWarning');
+    const message=saveError||(plan?.configError?I18n.t('设置读取失败，已暂停自动刷新，请重新选择。'):
+      plan?.failures&&plan.nextAt&&!paused&&!status.running?I18n.tpl`查询失败，将在 ${clock(plan.nextAt)} 重试。`:'');
+    note.hidden=!message;
+    note.textContent=message;
+  }
   function init(onRefresh) {
     if(initialized)return;initialized=true;
+    initIntervals();
     $('resetCreditsArea').innerHTML=I18n.t('<div class="reset-credit-heading"><h3>手动重置卡</h3><strong id="resetCreditsCount">—</strong><button class="text-button" id="resetCreditsRefresh" title="只读查询额度和次数，不会使用重置卡">刷新 ↻</button></div><p class="reset-credit-meta"><span id="resetCreditsTime">尚未查询</span><span>只读查询</span></p><p class="reset-credit-message" id="resetCreditsMessage" role="status" hidden></p>');
     async function query() {
       if(pending||!nonce||view(status,Date.now()).disabled)return;
@@ -33,19 +92,26 @@ const DeskResetCredits = (() => {
     $('quotaRefresh')?.addEventListener('click',query);
   }
   function paint() {
+    paintInterval();
     const v=view(status,now), button=$('resetCreditsRefresh'),quota=$('quotaRefresh');
     $('resetCreditsCount').textContent=v.value;
-    $('resetCreditsTime').textContent=status.updatedAt?I18n.tpl`更新于 ${date(status.updatedAt)}（北京时间）`:status.loaded?I18n.t('尚未查询 · 点击刷新'):I18n.t('正在读取本地缓存…');
+    const next=status.refresh?.nextAt;
+    $('resetCreditsTime').textContent=status.updatedAt?I18n.tpl`更新于 ${date(status.updatedAt)}（北京时间）`
+      :!status.loaded?I18n.t('正在读取本地缓存…'):status.running?I18n.t('查询中…')
+      :next&&!paused?I18n.tpl`下次检查 ${clock(next)}`:I18n.t('尚未查询 · 点击刷新');
     button.disabled=pending||v.disabled;button.textContent=pending||status.running?I18n.t('查询中…'):I18n.t('刷新 ↻');
     button.title=pending||status.running?I18n.t('正在查询额度和次数'):v.disabled?I18n.tpl`请 ${Math.max(1,Math.ceil((status.manualAvailableAt-now)/1000))} 秒后再查询`:I18n.t('只读查询额度和次数，不会使用重置卡');
     if(quota){
       quota.disabled=button.disabled||!nonce;
       quota.title=button.title;
-      quota.textContent=pending||status.running?I18n.t('查询中…'):I18n.t('查询额度');
+      const busy=!!(pending||status.running);
+      quota.classList.toggle('updating',busy);
+      quota.setAttribute('aria-busy',String(busy));
+      quota.setAttribute('aria-label',busy?I18n.t('查询中…'):I18n.t('查询额度'));
     }
     const message=actionError||v.message;$('resetCreditsMessage').hidden=!message;$('resetCreditsMessage').textContent=message;
   }
-  function render(data,onRefresh) {init(onRefresh);nonce=data.nonce;now=data.now;apply(data.resetCredits);paint();}
+  function render(data,onRefresh) {init(onRefresh);nonce=data.nonce;now=data.now;paused=!!data.collector?.paused;apply(data.resetCredits);paint();}
   return {render,view};
 })();
 if(typeof module==='object'&&module.exports)module.exports=DeskResetCredits;

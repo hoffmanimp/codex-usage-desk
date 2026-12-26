@@ -131,7 +131,11 @@ function renderOverview() {
   metric('cost',data.versionedCost?.amount!=null?amount(data.versionedCost.amount):'—');
   const vc=data.versionedCost;
   $('versionCostCoverage').textContent=vc?I18n.tpl`${vc.priced} / ${vc.records} 次响应已计价`:I18n.t('等待计价');
-  if(DeskModes.codex)$('legacyCostReference').textContent=offlineCostReference(h);
+  if(DeskModes.codex){
+    $('legacyCostReference').textContent=offlineCostReference(h);
+    const version=data.historyStatus?.version;
+    $('offlineCatalogVersion').textContent=version?' · ccusage '+version:'';
+  }
   $('costCoverageBadge').textContent=vc?.assumed?I18n.t('含档位假设'):vc?.unpriced?(vc.priced?I18n.t('部分计价'):I18n.t('未计价')):'USD';
   $('costCoverageBadge').title=!DeskModes.codex?I18n.t('日志估算费用'):vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('API 等价估算，非实际账单');
   $('cacheMeta').textContent=h.available?I18n.tpl`缓存读取 ${compact(h.total.cached)}`:'—';

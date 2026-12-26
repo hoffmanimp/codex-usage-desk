@@ -591,3 +591,62 @@ fn switching_agents_isolates_ledgers_sessions_quotas_and_account_actions() {
         assert_eq!(leaked, 0);
     }
 }
+
+#[test]
+fn quota_interval_is_protected_persistent_and_codex_only() {
+    let mut f = Fixture::new();
+    let v = f.until(|v| v["resetCredits"]["refresh"]["minutes"] == 5);
+    let token = v["nonce"].as_str().unwrap();
+    let post = |query: &str, nonce: &str| {
+        f.client
+            .post(f.url(&format!("/api/quota/interval?{query}")))
+            .header("x-desk-token", nonce)
+            .send()
+            .unwrap()
+    };
+    assert_eq!(post("minutes=3", "wrong").status(), 403);
+    assert_eq!(
+        f.client
+            .get(f.url("/api/quota/interval?minutes=3"))
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    for mode in ["pi", "dsh", "claude"] {
+        assert_eq!(post(&format!("minutes=3&mode={mode}"), token).status(), 403);
+    }
+    for input in ["", "minutes=2", "minutes=-1", "minutes=0.5", "minutes=31"] {
+        assert_eq!(post(input, token).status(), 400);
+    }
+    assert!(!f.state().join("state/quota-refresh.json").exists());
+    for n in [1, 3, 5, 10, 30, 0] {
+        let r = post(&format!("minutes={n}"), token);
+        assert!(r.status().is_success());
+        let b: Value = serde_json::from_slice(&r.bytes().unwrap()).unwrap();
+        assert_eq!(b["resetCredits"]["refresh"]["minutes"], n);
+        assert_eq!(b["resetCredits"]["refresh"]["nextAt"].is_null(), n == 0);
+    }
+    let no_auto = f.until(|d| d["resetCredits"]["refresh"]["minutes"] == 0);
+    assert!(no_auto["resetCredits"]["refresh"]["nextAt"].is_null());
+    assert!(post("minutes=0", token).status().is_success());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(f.state().join("state/quota-refresh.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved, json!({"version":1,"minutes":0}));
+    let manual = f
+        .client
+        .post(f.url("/api/reset-credits/refresh"))
+        .header("x-desk-token", token)
+        .send()
+        .unwrap();
+    assert!(manual.status().is_success());
+    let failed = f.until(|d| d["resetCredits"]["error"] == "client_missing");
+    assert!(failed["resetCredits"]["refresh"]["nextAt"].is_null());
+    f.stop();
+    let dir = std::mem::replace(&mut f.dir, tempfile::tempdir().unwrap());
+    let mut restarted = Fixture::start(dir);
+    let restored = restarted.until(|_| true);
+    assert_eq!(restored["resetCredits"]["refresh"]["minutes"], 0);
+    restarted.stop();
+}

@@ -42,12 +42,24 @@ fn price(s: &str) -> Result<Value> {
 }
 pub fn parse_prices(md: &str) -> Result<Value> {
     ensure!(md.contains("Prices per 1M tokens."), "missing price unit");
-    let threshold = Regex::new(
+    let legacy = Regex::new(
         r"(?i)Short context:\s*[≤<]=?\s*([\d.]+)K input tokens\.\s*Long context:\s*>\s*([\d.]+)K input tokens\.",
     )?;
-    let caps = threshold.captures(md).context("missing threshold")?;
-    ensure!(caps[1] == caps[2], "split thresholds disagree");
-    let threshold = (caps[1].parse::<f64>()? * 1000.) as i64;
+    let threshold = if let Some(caps) = legacy.captures(md) {
+        ensure!(caps[1] == caps[2], "split thresholds disagree");
+        (caps[1].parse::<f64>()? * 1000.) as i64
+    } else {
+        // The newer Markdown spells out both bounds in whole tokens.
+        let prose = md.replace("**", "");
+        let pattern = Regex::new(
+            r"(?i)use Short for requests with up to ([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+) input tokens(?:, including cached input)?\.\s*Above ([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+) input tokens, Long rates apply",
+        )?;
+        let caps = pattern.captures(&prose).context("missing threshold")?;
+        let short = caps[1].replace(',', "").parse::<i64>()?;
+        let long = caps[2].replace(',', "").parse::<i64>()?;
+        ensure!(short == long, "split thresholds disagree");
+        short
+    };
     ensure!(threshold > 0, "invalid threshold");
     let id = Regex::new(r"^[a-z][a-z0-9.-]{1,99}$")?;
     let mut catalog: BTreeMap<String, Value> = BTreeMap::new();

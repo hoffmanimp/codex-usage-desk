@@ -138,7 +138,29 @@
         <div id="models" class="models-list"></div>
       </section>
       <section class="panel limit-panel">
-        <div class="quota-area" id="quotaArea" hidden></div>
+        <div class="quota-area" id="quotaArea" hidden>
+          <div class="quota-heading">
+            <h3 data-i18n="额度剩余">额度剩余</h3>
+            <div class="quota-actions" id="quotaActions" hidden>
+              <button type="button" id="quotaInterval" aria-haspopup="menu" aria-expanded="false" aria-controls="quotaIntervalMenu" aria-labelledby="quotaIntervalHeading quotaIntervalLabel">
+                <span id="quotaIntervalLabel"></span>
+                <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <button type="button" id="quotaRefresh" class="icon-button" aria-label="查询额度" data-i18n-aria-label="查询额度" disabled>
+                <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 4v6h-6m6 0A9 9 0 1 0 19.7 17"/></svg>
+              </button>
+            </div>
+          </div>
+          <label class="sr-only" for="quotaBucket" data-i18n="额度类别">额度类别</label>
+          <select id="quotaBucket" hidden></select>
+          <div id="quotaCurrent"></div>
+          <div class="quota-footer">
+            <p class="quota-freshness" role="status" id="quotaFreshness"></p>
+            <button class="text-button" id="quotaHistoryButton" data-i18n="变化历史 ↗">变化历史 ↗</button>
+          </div>
+          <p class="quota-warning" id="quotaWarning" hidden></p>
+          <p class="quota-warning" id="quotaIntervalWarning" role="status" hidden></p>
+        </div>
         <div class="source-info" id="sourceInfo" hidden><strong id="sourceSummary"></strong><p id="sourceDetail"></p></div>
         <section class="reset-credit-card" id="resetCreditsArea" aria-label="手动重置卡" data-i18n-aria-label="手动重置卡"></section>
       </section>
@@ -234,7 +256,7 @@
     <section id="meaning-cost" data-meaning-topic data-title="费用如何估算" hidden data-i18n-data-title="费用如何估算">
       <p class="meaning-lead"><span data-i18n="按 API 单价估算，金额单位为美元。">按 API 单价估算，金额单位为美元。</span></p>
       <dl class="meaning-list"><dt><span data-i18n="这笔金额">这笔金额</span></dt><dd><span data-i18n="只累加已找到价格依据的响应，不代表订阅扣费或官方账单。">只累加已找到价格依据的响应，不代表订阅扣费或官方账单。</span></dd><dt><span data-i18n="部分计价">部分计价</span></dt><dd><span data-i18n="部分响应缺少对应价格，没有计入金额。未计价不等于免费。">部分响应缺少对应价格，没有计入金额。未计价不等于免费。</span></dd><dt><span data-i18n="档位假设">档位假设</span></dt><dd><span data-i18n="日志未记录服务档位的响应按 Standard 参考价估算。">日志未记录服务档位的响应按 Standard 参考价估算。</span></dd><dt><span data-i18n="历史价格">历史价格</span></dt><dd><span data-i18n="已计价记录保留当时使用的价格版本，当前单价更新不会重算旧金额。">已计价记录保留当时使用的价格版本，当前单价更新不会重算旧金额。</span></dd></dl>
-      <details class="meaning-extra"><summary><span data-i18n="查看另一种口径：离线参考费用">查看另一种口径：离线参考费用</span></summary><p><strong id="legacyCostReference"><span data-i18n="离线参考：—">离线参考：—</span></strong></p><p><span data-i18n="ccusage 的独立离线估算，与上方金额不可相加，也不是已验证的历史官方价格。">ccusage 的独立离线估算，与上方金额不可相加，也不是已验证的历史官方价格。</span></p></details>
+      <details class="meaning-extra"><summary><span data-i18n="查看另一种口径：离线参考费用">查看另一种口径：离线参考费用</span></summary><p><strong id="legacyCostReference"><span data-i18n="离线参考：—">离线参考：—</span></strong><span id="offlineCatalogVersion" class="sub"></span></p><p><span data-i18n="ccusage 的独立离线估算，与上方金额不可相加，也不是已验证的历史官方价格。">ccusage 的独立离线估算，与上方金额不可相加，也不是已验证的历史官方价格。</span></p></details>
     </section>
     <section id="meaning-sessions" data-meaning-topic data-title="任务与父子代理" hidden data-i18n-data-title="任务与父子代理">
       <p class="meaning-lead"><span data-i18n="默认一行是一个主会话，合计包含各级子代理。">默认一行是一个主会话，合计包含各级子代理。</span></p>
@@ -251,4 +273,7 @@
   </div>
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>
+<div class="agent-menu quota-menu" role="menu" aria-labelledby="quotaIntervalHeading" id="quotaIntervalMenu" hidden>
+  <div id="quotaIntervalHeading" role="presentation" data-i18n="额度自动刷新">额度自动刷新</div>
+</div>
 </body></html>

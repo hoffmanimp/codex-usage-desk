@@ -9,6 +9,7 @@ mod model;
 mod parser;
 mod pricing;
 mod quota;
+mod refresh;
 mod repair;
 mod runtime;
 mod sessions;
@@ -246,6 +247,10 @@ async fn dispatch(
     let Some(mode) = Mode::parse(p.get("mode").map_or("codex", String::as_str)) else {
         return failure("invalid_query");
     };
+    if method == Method::GET && path == "/api/data" && p.get("periods").is_some_and(|v| v == "all")
+    {
+        app.credits.lock().unwrap().refresh.browser(mode, now());
+    }
     let app = if mode != Mode::Codex && path.starts_with("/api/") {
         if !matches!(
             path,
@@ -291,8 +296,22 @@ async fn dispatch(
                 Json(json!({"started":Prices::start(&app.prices,&app.cfg.state,true)})),
             )
                 .into_response(),
+            "/api/quota/interval" => {
+                let Some(minutes) = p
+                    .get("minutes")
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .filter(|&n| refresh::valid(n))
+                else {
+                    return failure("invalid_query");
+                };
+                let mut credits = app.credits.lock().unwrap();
+                if credits.refresh.set(&app.cfg.state, minutes).is_err() {
+                    return failure("unavailable");
+                }
+                Json(json!({"resetCredits":credits.status()})).into_response()
+            }
             "/api/reset-credits/refresh" => {
-                let job = Credits::start(app.clone());
+                let job = Credits::start(app.clone(), true);
                 let started = job.is_some();
                 if let Some(job) = job {
                     let _ = job.await;
@@ -320,7 +339,7 @@ async fn dispatch(
             if let Some(version)=prices.versions.iter().find(|v|text(&v["id"])==id){Json(version.as_ref()).into_response()}else{failure("not_found")}
         }
         "/api/sessions"|"/api/sessions/detail"|"/api/quota/history"=>query(app,path,p).await,
-        "/api/refresh"|"/api/pricing/check"|"/api/reset-credits/refresh"|"/api/pause"=>failure("forbidden"),
+        "/api/refresh"|"/api/pricing/check"|"/api/reset-credits/refresh"|"/api/quota/interval"|"/api/pause"=>failure("forbidden"),
         _=>asset(path,&headers,method==Method::HEAD),
     }
 }
@@ -463,6 +482,7 @@ async fn background(app: Arc<App>) {
             *app.resources.lock().unwrap() =
                 json!({"cpu":p.cpu_usage(),"memoryMb":p.memory() as f64/1048576.0});
         }
+        Credits::start(app.clone(), false);
         History::schedule(&app, false);
         Prices::start(&app.prices, &app.cfg.state, false);
     }

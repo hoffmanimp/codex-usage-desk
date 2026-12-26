@@ -286,6 +286,10 @@ fn pricing_rejects_malformed_tables_and_understands_retention() {
     let v = parse_prices(&doc).unwrap();
     assert_eq!(v["gpt-0"]["flex"]["long"], json!([16, 0.8, null, 60]));
     assert_eq!(v["gpt-0"]["standard"]["cacheWrites"]["short"]["12h"], 20);
+    let prose=doc.replace(head,"# Pricing\nPrices per 1M tokens.\nUse **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply.\n");
+    assert_eq!(parse_prices(&prose).unwrap(), v);
+    assert!(parse_prices(&prose.replace("Above 272,000", "Above 270,000")).is_err());
+    assert!(parse_prices(&prose.replace("272,000", "2,720,00")).is_err());
     assert!(parse_prices(&doc.replace("$10", "$NaN")).is_err());
     assert!(parse_prices("<html>").is_err());
     assert!(parse_deprecations("unavailable").is_err());

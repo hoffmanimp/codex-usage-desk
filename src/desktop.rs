@@ -200,6 +200,11 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
                 return;
             }
             Event::UserEvent(WindowAction::Meter(settings)) => {
+                app.credits
+                    .lock()
+                    .unwrap()
+                    .refresh
+                    .desktop(settings.mode, &settings.bucket);
                 if !settings.enabled {
                     meter = None;
                 } else if let Ok(source) = app.sources.get(&app, settings.mode) {

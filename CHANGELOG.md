@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+- Check Codex quota every five minutes by default, including while the Windows desktop app is minimized. Choose 1, 3, 5, 10 or 30 minutes or Manual only. The selection survives restarts.
+- Use fresh local five-hour and weekly readings to skip account calls. Both windows retain their original observation times.
+- Keep the manual refresh button, prevent overlapping requests and back off up to an hour after repeated failures.
+- Update the bundled ccusage offline catalog to 20.1.4, including GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.3 Astra. Rebuild old overview snapshots after the upgrade and keep historical charges unchanged.
+- Restore official price synchronization for the new long-context threshold format.
+
 ## 0.7.0
 
 - Switch between Codex, Pi, DeepSeek Harness and Claude Code. Each mode keeps its own usage index, speed samples, quota history and costs.

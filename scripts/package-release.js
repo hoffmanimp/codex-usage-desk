@@ -9,7 +9,7 @@ const pkg = require('../package.json');
 const root = path.resolve(__dirname, '..');
 const exe = 'codex-usage-desk.exe';
 const helper = 'node_modules/@ccusage/ccusage-win32-x64/bin/ccusage.exe';
-const ccusageHash = '8f93b3df346bee8ab1cb510c7f980b8e135191bcad87a32b0fbaf0b1baea4032';
+const ccusageHash = 'b39b944b9d5b7c7a4c1f4b6fc08577572d107e2373db89a087d2f331944bc4f8';
 const target = 'x86_64-pc-windows-msvc';
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 const run = (bin, args, options={}) => execFileSync(bin, args, {
@@ -20,6 +20,7 @@ const read = file => fs.readFileSync(path.join(root,file));
 if (process.platform!=='win32' || process.arch!=='x64') throw Error('This package targets Windows x64.');
 if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) throw Error('Invalid release version');
 if (sha256(read(helper))!==ccusageHash) throw Error('Unexpected ccusage binary. Check the lockfile and npm ci.');
+if (run(path.resolve(root,helper),['--version']).trim()!=='ccusage '+pkg.dependencies.ccusage) throw Error('Mismatched ccusage offline catalog.');
 if (!run('rustc',['-vV']).includes('host: '+target)) throw Error('Use the Windows x64 MSVC toolchain.');
 auditRelease(root,releaseFiles(root));
 

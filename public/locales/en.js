@@ -1,5 +1,13 @@
 'use strict';
 const DeskEnglish = {
+  "额度自动刷新": "Auto-refresh quota",
+  "每 {0} 分钟": "Every {0} min",
+  "仅手动": "Manual only",
+  "下次检查 {0}": "Next check at {0}",
+  "优先读取本机日志，额度缺失或过期时只读查询账户。": "Check local logs first. Read account limits if a window is missing or out of date.",
+  "查询失败，将在 {0} 重试。": "Check failed. Retrying at {0}.",
+  "设置读取失败，已暂停自动刷新，请重新选择。": "Could not load your preferences. Choose a refresh interval to resume.",
+  "未能保存刷新间隔，请重试。": "Could not save the refresh interval. Try again.",
   "总览和任务用量均来自当前模式的本机索引。": "The overview and task totals both come from the selected agent’s local index.",
   "仅汇总日志明确记录的美元费用。未记录费用的响应仍计入用量，不按其他智能体的价格补算。": "Only USD costs recorded in this agent’s logs count toward the total. Usage includes responses without a cost. Other agents’ prices are never applied.",
   "速度只使用日志提供的计时，费用沿用日志中的美元金额。缺少依据时显示破折号。": "Speed uses recorded timings and costs use logged USD amounts. A dash indicates missing data.",

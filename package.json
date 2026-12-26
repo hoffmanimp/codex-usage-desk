@@ -1,6 +1,6 @@
 {
   "name": "codex-usage-desk",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "A local, read-only Codex usage dashboard with a native Rust backend.",
   "license": "MIT",
@@ -14,7 +14,7 @@
     "package": "node scripts/package-release.js"
   },
   "dependencies": {
-    "ccusage": "20.0.30"
+    "ccusage": "20.1.4"
   },
   "devDependencies": {
     "acorn": "8.15.0"

@@ -65,7 +65,6 @@ const DeskQuota = (() => {
   let initialized=false,currentData=null,chosenBucket=null,historyBucket=null,historyDays=7,historyData=null,controller=null,sequence=0;
   function init() {
     if(initialized)return;initialized=true;
-    $('quotaArea').innerHTML=I18n.t('<div class="quota-heading"><h3>额度剩余</h3><button class="text-button" id="quotaRefresh" disabled>查询额度</button><button class="text-button" id="quotaHistoryButton">变化历史 ↗</button></div><label class="sr-only" for="quotaBucket">额度类别</label><select id="quotaBucket" hidden></select><div id="quotaCurrent"></div><p class="quota-freshness" role="status" id="quotaFreshness"></p><p class="quota-warning" id="quotaWarning" hidden></p>');
     $('quotaBucket').addEventListener('change',()=>{chosenBucket=$('quotaBucket').value;render(currentData);});
     $('quotaHistoryButton').addEventListener('click',()=>{historyBucket=$('quotaBucket').value;historyData=null;$('quotaDialog').showModal();loadHistory();});
     $('closeQuotaDialog').addEventListener('click',()=>$('quotaDialog').close());

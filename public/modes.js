@@ -17,53 +17,62 @@ const DeskModes = (() => {
       english:I18n.lang==='en'});
     if(message!==lastMessage){window.ipc.postMessage(message);lastMessage=message;}
   }
-  const chooser=$('agentMode'),menu=$('agentMenu');
-  const items=[...menu.querySelectorAll('[data-mode]')];
-  const selected=items.find(item=>item.dataset.mode===mode);
-  $('agentName').textContent=names[mode];
-  function toggleMenu(open,restore=false){
-    menu.hidden=!open;
-    chooser.setAttribute('aria-expanded',String(open));
-    if(open)selected.focus({preventScroll:true});
-    else if(restore)chooser.focus({preventScroll:true});
-  }
-  chooser.addEventListener('click',()=>toggleMenu(menu.hidden));
-  chooser.addEventListener('keydown',event=>{
-    if(!['ArrowDown','ArrowUp'].includes(event.key))return;
-    event.preventDefault();
-    toggleMenu(true);
-  });
-  for(const item of items){
-    item.setAttribute('aria-checked',String(item===selected));
-    item.addEventListener('click',()=>{
-      const next=item.dataset.mode;
-      toggleMenu(false,true);
-      if(next===mode||!Object.hasOwn(names,next))return;
-      try{localStorage.setItem('desk.agent',next);}catch{return;}
-      // Start a fresh document so old requests, pins and dialogs cannot cross modes.
-      location.reload();
-    });
-  }
-  menu.addEventListener('keydown',event=>{
-    const i=items.indexOf(document.activeElement),n=items.length;
-    const move={ArrowDown:(i+1)%n,ArrowUp:(i+n-1)%n,Home:0,End:n-1};
-    if(event.key==='Escape'){
-      event.preventDefault();toggleMenu(false,true);
-    }else if(Object.hasOwn(move,event.key)){
-      event.preventDefault();items[move[event.key]].focus({preventScroll:true});
-    }else if(event.key==='Tab'){
-      toggleMenu(false,true);
-    }else if(!event.ctrlKey&&!event.altKey&&!event.metaKey&&event.key.length===1&&event.key!==' '){
-      const match=items.slice(i+1).concat(items.slice(0,i+1)).find(el=>names[el.dataset.mode].toLowerCase().startsWith(event.key.toLowerCase()));
-      match?.focus({preventScroll:true});
+  // Both the agent picker and the quota timer use radio-menu semantics.
+  function choiceMenu(chooser,menu,select,onOpen){
+    const items=[...menu.querySelectorAll('[role=menuitemradio]')];
+    function toggle(open,restore=false){
+      menu.hidden=!open;
+      chooser.setAttribute('aria-expanded',String(open));
+      if(open){
+        onOpen?.();
+        const selected=items.find(item=>item.getAttribute('aria-checked')==='true')||items[0];
+        selected?.focus({preventScroll:true});
+      }else if(restore)chooser.focus({preventScroll:true});
     }
-  });
-  function outside(event){
-    if(!menu.hidden&&!chooser.parentElement.contains(event.target))toggleMenu(false);
+    chooser.addEventListener('click',()=>toggle(menu.hidden));
+    chooser.addEventListener('keydown',event=>{
+      if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+      event.preventDefault();
+      toggle(true);
+    });
+    for(const item of items){
+      item.addEventListener('click',()=>{
+        toggle(false,true);
+        select(item);
+      });
+    }
+    menu.addEventListener('keydown',event=>{
+      const i=items.indexOf(document.activeElement),n=items.length;
+      const move={ArrowDown:(i+1)%n,ArrowUp:(i+n-1)%n,Home:0,End:n-1};
+      if(event.key==='Escape'){
+        event.preventDefault();toggle(false,true);
+      }else if(Object.hasOwn(move,event.key)){
+        event.preventDefault();items[move[event.key]].focus({preventScroll:true});
+      }else if(event.key==='Tab'){
+        toggle(false,true);
+      }else if(!event.ctrlKey&&!event.altKey&&!event.metaKey&&event.key.length===1&&event.key!==' '){
+        const match=items.slice(i+1).concat(items.slice(0,i+1)).find(el=>el.textContent.trim().toLowerCase().startsWith(event.key.toLowerCase()));
+        match?.focus({preventScroll:true});
+      }
+    });
+    function outside(event){
+      if(!menu.hidden&&!chooser.contains(event.target)&&!menu.contains(event.target))toggle(false);
+    }
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('focusin',outside);
+    window.addEventListener('blur',()=>toggle(false));
   }
-  document.addEventListener('pointerdown',outside);
-  document.addEventListener('focusin',outside);
-  window.addEventListener('blur',()=>toggleMenu(false));
+  $('agentName').textContent=names[mode];
+  for(const item of $('agentMenu').querySelectorAll('[data-mode]')){
+    item.setAttribute('aria-checked',String(item.dataset.mode===mode));
+  }
+  choiceMenu($('agentMode'),$('agentMenu'),item=>{
+    const next=item.dataset.mode;
+    if(next===mode||!Object.hasOwn(names,next))return;
+    try{localStorage.setItem('desk.agent',next);}catch{return;}
+    // Discard in-flight requests, pins and dialogs from the previous source.
+    location.reload();
+  });
   if(!codex){
     const extra=document.createElement('button');
     extra.dataset.days='90';extra.textContent=I18n.t('近 90 天');extra.setAttribute('aria-pressed','false');
@@ -103,5 +112,5 @@ const DeskModes = (() => {
       :mode==='claude'?I18n.t('等待 Claude Code 会话。订阅额度可由状态栏接入。'):I18n.t('等待当前智能体写入新的会话记录。');
     $('snapshotLabel').title=I18n.t('仅统计当前智能体的本机响应记录');
   }
-  return {mode,codex,key,url,meter,summary};
+  return {mode,codex,key,url,meter,summary,choiceMenu};
 })();

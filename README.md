@@ -97,21 +97,27 @@ Open **Appearance**. Use **Change** under Dark background or Light background to
 
 Total tokens are input + output. Cached tokens are a subset of input; reasoning tokens are a subset of output. Costs are **API-equivalent estimates in USD**, not subscription charges or official bills. Unpriced responses remain unknown, not free.
 
-The overview uses pinned `ccusage 20.0.30` snapshots. Session and response analytics use the response index, so coverage and update times can differ. Overview auto-refresh runs at most once every 15 minutes; incremental collection continues independently. The recent-response table contains 200 records, while session details use the full index for the selected range.
+The overview uses pinned `ccusage 20.1.4` snapshots. Session and response analytics use the response index, so coverage and update times can differ. Overview auto-refresh runs at most once every 15 minutes; incremental collection continues independently. The recent-response table contains 200 records, while session details use the full index for the selected range.
+
+Open the cost card’s help and expand **Another estimate: offline reference cost** to see the estimate and the bundled ccusage version. When that catalog changes, the dashboard rebuilds the offline estimate as soon as the index is ready. Previously recorded amounts retain their historical rates.
 
 Fast is identified from the logged tier and priced using the corresponding model/tier rates. Missing tiers are labelled as Standard assumptions. A service downgrade that is absent from the logs cannot be verified.
 
 ## Check the five-hour limit and reset credits
 
-If the quota card shows only a weekly limit, click **Check quota**. When there are multiple categories, the menu lists the windows reported for each one. If neither source reports a five-hour limit, the dashboard flags it as missing. A weekly balance cannot tell you the five-hour balance.
+Use the menu on the top right of **Quota remaining** in Codex mode. Choose **1, 3, 5, 10 or 30 minutes** or **Manual only**. The default is **5 minutes**. The setting persists in `quota-refresh.json` in the data directory, independently of the dashboard’s local display interval. The circular arrow runs a manual check. A successful check restarts the timer.
 
-When a log updates just one window, the card keeps the other active reading with its original timestamp. After a reset, it waits for a new reading. Initial indexing can surface still-active windows from before launch. History includes only actual log observations since activation. Manually queried windows stay in memory.
+- The desktop window keeps checking while minimized. Switching to another agent or pausing collection suspends automatic account checks. Closing the window stops them. Running only the server does not initiate a check. Browser-only mode requires recent polling from an active Codex page.
+- The dashboard checks the original timestamps of the five-hour and weekly readings separately within the same category. If both are current within the selected interval and neither has reset, the account check waits until the first reading needs an update. A weekly update cannot extend an older five-hour reading.
+- If a reading is missing or stale, one read-only request checks both limits and the reset count. Failed checks retain the previous values and double the delay up to 60 minutes. The next success restores the selected interval.
+- **Manual only** stops automatic account requests. Local logs continue updating the display. A missing five-hour value cannot be inferred from a weekly balance.
 
-Both **Check quota** and **Refresh** next to reset credits start a short-lived stdio app-server through the installed native Codex client. The dashboard sends only initialization and `account/rateLimits/read`. The reset count comes from `rateLimitResetCredits.availableCount`.
+When a log updates just one window, the card keeps the other active reading with its original timestamp. After a reset, it waits for a new reading. Initial indexing can surface still-active windows from before launch. History includes only actual log observations since activation. Account readings stay in memory.
+
+Automatic and manual checks start a short-lived stdio app-server through the installed native Codex client. The dashboard sends only initialization and `account/rateLimits/read`. The reset count comes from `rateLimitResetCredits.availableCount`.
 
 - **No reset is consumed.** There is no redeem button or consumption endpoint.
-- Startup and normal polling read the local cache only.
-- Manual queries are single-flight, have a 30-second cooldown and a 15-second timeout.
+- Automatic and manual checks share a limit of one request at a time, a 30-second cooldown and a 15-second timeout.
 - A real zero is shown as zero; missing data stays unknown. Failures retain the previous count and timestamp.
 - Codex handles authentication. The dashboard stores no keys, credit IDs or account details. Refresh after changing the signed-in account.
 
@@ -128,7 +134,7 @@ Usage is read from `.jsonl` and `.jsonl.zst` logs under `CODEX_HOME`; original l
 | `CODEX_DESK_STATE` | `.state` under the project; override for a separate data directory |
 | `CODEX_DESK_CODEX_BIN` | Optional native Codex executable used for quota and reset-credit queries |
 
-Never upload `.state`, raw logs, credentials, keys or `.env` files. The release packager copies an explicit file set and checks for common secret formats and developer-specific paths. Public price checks access official OpenAI documentation. Only a manual quota or reset-credit check triggers an account query.
+Never upload `.state`, raw logs, credentials, keys or `.env` files. The release packager copies an explicit file set and checks for common secret formats and developer-specific paths. Public price checks access official OpenAI documentation. In Codex mode the app checks account limits automatically when needed. Select **Manual only** to turn this off.
 
 The desktop-follow configuration always stays in the installation's `.state/launch.json`, independently of `CODEX_DESK_STATE`.
 

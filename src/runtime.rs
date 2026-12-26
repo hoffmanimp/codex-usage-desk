@@ -18,6 +18,10 @@ use tokio::{
     time::timeout,
 };
 
+// A ccusage upgrade also replaces its embedded offline price catalog.
+// Keep the previous snapshot readable until the new report is complete.
+const CCUSAGE_VERSION: &str = "20.1.4";
+
 pub struct History {
     pub snapshot: Value,
     pub running: bool,
@@ -46,7 +50,7 @@ impl History {
         let captured = h["capturedAt"].as_i64().unwrap_or(0);
         let source = h["sourceCapturedAt"].as_i64().unwrap_or(captured);
         json!({"running":self.running,"preparing":!ready,"error":self.error,"startedAt":self.started,
-            "capturedAt":h["capturedAt"],"durationMs":h["durationMs"],"sourceCapturedAt":source,"version":"20.0.30",
+            "capturedAt":h["capturedAt"],"durationMs":h["durationMs"],"sourceCapturedAt":source,"version":h["version"],
             "nextAutoAfter":self.completed+900_000,"pending":captured>0&&(changed>source||day_start(captured)!=day_start(t))})
     }
     pub fn schedule(app: &Arc<App>, manual: bool) -> bool {
@@ -65,6 +69,7 @@ impl History {
         let stale = h.status(true, view.last_changed, t)["pending"] == true;
         let visible = t - app.visible.load(Ordering::Relaxed) < 45000;
         let initial = h.snapshot["sourceVersion"] != 3
+            || h.snapshot["version"] != CCUSAGE_VERSION
             || day_start(h.snapshot["capturedAt"].as_i64().unwrap_or(0)) != day_start(t);
         let due = h.completed == 0 || t - h.completed >= 900_000;
         if !(h.requested
@@ -184,13 +189,14 @@ async fn run_history(cfg: &Config, start: i64) -> Result<Value> {
     ensure!(value["daily"].is_array(), "bad overview");
     let t = now();
     let snapshot = json!({"daily":value["daily"],"capturedAt":t,"sourceCapturedAt":start,"durationMs":t-start,
-        "version":"20.0.30","timezone":"Asia/Shanghai","offline":true,"sourceVersion":3});
+        "version":CCUSAGE_VERSION,"timezone":"Asia/Shanghai","offline":true,"sourceVersion":3});
     save_json(&cfg.state.join("history.json"), &snapshot)?;
     Ok(snapshot)
 }
 
 #[derive(Default)]
 pub struct Credits {
+    pub refresh: crate::refresh::Schedule,
     pub windows: Vec<Value>,
     quota_checked: Option<i64>,
     count: Option<u64>,
@@ -216,9 +222,13 @@ pub fn reset_count(result: &Value) -> Result<Option<u64>> {
 }
 impl Credits {
     pub fn load(dir: &Path) -> Self {
+        let mut credits = Self {
+            refresh: crate::refresh::Schedule::load(dir),
+            ..Self::default()
+        };
         let file = dir.join("reset-credits.json");
         if !file.exists() {
-            return Self::default();
+            return credits;
         }
         if fs::metadata(&file).is_ok_and(|m| m.len() <= 4096)
             && let Ok(v) = read_json(&file)
@@ -233,41 +243,51 @@ impl Credits {
                 count: n,
                 updated: Some(at),
                 attempt: at,
-                ..Self::default()
+                ..credits
             };
         }
-        Self {
-            error: Some("cache_unavailable"),
-            ..Self::default()
-        }
+        credits.error = Some("cache_unavailable");
+        credits
     }
     pub fn status(&self) -> Value {
         json!({"count":self.count,"updatedAt":self.updated,"observedAt":now(),"manualAvailableAt":if self.attempt>0{self.attempt+30000}else{0},
-            "running":self.running,"loaded":true,"error":self.error,
+            "running":self.running,"loaded":true,"error":self.error,"refresh":self.refresh.status(),
             "quotaCheckedAt":self.quota_checked,"quotaReturned":!self.windows.is_empty()})
     }
-    pub fn start(app: Arc<App>) -> Option<tokio::task::JoinHandle<()>> {
+    pub fn start(app: Arc<App>, manual: bool) -> Option<tokio::task::JoinHandle<()>> {
         {
             let mut c = app.credits.lock().unwrap();
-            if c.running || now() - c.attempt < 30000 {
+            let at = now();
+            if app.mode != crate::Mode::Codex
+                || app.closing.load(Ordering::Relaxed)
+                || c.running
+                || at - c.attempt < 30000
+            {
+                return None;
+            }
+            if !manual
+                && (app.paused.load(Ordering::Relaxed) || !c.refresh.ready(at, &app.view().quota))
+            {
                 return None;
             }
             c.running = true;
-            c.attempt = now();
+            c.attempt = at;
             c.error = None;
         }
         Some(tokio::spawn(async move {
             let result = timeout(Duration::from_secs(15), query_account(&app.cfg.home)).await;
             let mut c = app.credits.lock().unwrap();
             c.running = false;
+            let success = matches!(&result, Ok(Ok(r)) if r.count.is_ok());
+            c.refresh.complete(now(), success);
             match result {
                 Ok(Ok(reading)) => {
-                    c.windows = reading.windows;
-                    c.quota_checked = Some(reading.at);
                     let Ok(count) = reading.count else {
                         c.error = Some("invalid_response");
                         return;
                     };
+                    c.windows = reading.windows;
+                    c.quota_checked = Some(reading.at);
                     c.count = count;
                     c.updated = Some(reading.at);
                     if save_json(
@@ -390,6 +410,13 @@ async fn query_account(home: &Path) -> Result<AccountReading> {
         }
         let result = v.get("result").context("invalid_response")?;
         if expected == "desk-limits" {
+            ensure!(
+                result.is_object()
+                    && ["rateLimits", "rateLimitsByLimitId", "rateLimitResetCredits"]
+                        .iter()
+                        .any(|key| result.get(*key).is_some()),
+                "invalid_response"
+            );
             let at = now();
             return Ok(AccountReading {
                 at,
