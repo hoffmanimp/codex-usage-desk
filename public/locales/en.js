@@ -1,5 +1,12 @@
 'use strict';
 const DeskEnglish = {
+  "等待 Antigravity 写入会话记录。可用 AGY_HOME 指定数据目录。": "Waiting for Antigravity transcripts. Set AGY_HOME for a custom location.",
+  "近 90 天共 {0} 条用量记录，含上下文压缩。缺少费用或计时时显示破折号。": "{0} usage records in 90 days, including context summaries. Missing costs and timings show a dash.",
+  "刷新以读取各模型组额度": "Refresh to read quota by model group",
+  "未单列推理 Token": "Reasoning tokens not reported separately",
+  "上下文压缩": "Context summaries",
+  "未找到 agy CLI。本地用量仍可查看，额度可通过状态栏接入。": "agy CLI not found. Local usage is available. Connect a status line for quotas.",
+  "未能读取额度，请确认 agy 已登录且支持 usage --json。": "Could not read quota. Check that agy is signed in and supports usage --json.",
   "任务栏设置": "Taskbar settings",
   "关闭任务栏设置": "Close taskbar settings",
   "显示范围": "Show limits",

@@ -77,7 +77,14 @@ test('taskbar adapts to available width and clears old labels on a mode change',
     assert.equal(el.querySelector('.meter-name').textContent,state.name);
     assert.equal(el.querySelector('.meter-values').children.length,2);
   }
+  for(const group of ['Gemini','Claude / GPT']){
+    assert.equal(bar.render(host,{...state,name:'Antigravity',group},now),true);
+    const name=host.children[0].querySelector('.meter-name');
+    assert.equal(name.children.length,1);
+    assert.equal(name.children[0].textContent,group);
+  }
   bar.render(host,{...state,name:'Codex',short:null},now);
+  assert.equal(host.children[0].querySelector('.meter-name').children.length,0);
   assert.equal(host.children[0].querySelector('.meter-values').children.length,1);
   host.clientWidth=80;
   assert.equal(bar.render(host,state,now),false);

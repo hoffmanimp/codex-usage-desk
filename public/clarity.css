@@ -162,7 +162,8 @@ span[data-i18n] {display:contents; font:inherit}
 #meterEnabled:checked::after {transform:translateX(14px)}
 .source-info {margin-top:12px;border-top:1px solid var(--line-soft);padding-top:14px;font-size:13px;color:var(--text)}
 .source-info p {margin:5px 0 0;line-height:1.55;color:var(--muted);font-size:12px}
-:root[data-agent]:not([data-agent=codex]) :is(#quotaRefresh,.pricing-panel,#resetCreditsArea) {display:none}
+:root[data-agent]:not([data-agent=codex]) :is(.pricing-panel,#resetCreditsArea) {display:none}
+:root[data-agent]:not([data-agent=codex],[data-agent=agy]) #quotaRefresh {display:none}
 :root[data-agent]:not([data-agent=codex]) #periods {grid-template-columns:repeat(4,1fr)}
 :root[data-agent]:not([data-agent=codex]) #periods::before {width:calc((100% - 2 * var(--inset)) / 4)}
 #periods:has([data-days="90"][aria-pressed=true])::before {transform:translateX(300%)}
@@ -185,15 +186,15 @@ span[data-i18n] {display:contents; font:inherit}
 }
 
 @media (max-width:1490px) {
-  html:lang(en)[data-agent=dsh] .topbar-inner {gap:clamp(12px,calc(19vw - 226px),41px)}
-  html:lang(en)[data-agent=dsh] .nav-item {padding-inline:8px}
+  html:lang(en):is([data-agent=dsh],[data-agent=agy]) .topbar-inner {gap:clamp(12px,calc(19vw - 226px),41px)}
+  html:lang(en):is([data-agent=dsh],[data-agent=agy]) .nav-item {padding-inline:8px}
 }
 @media(max-width:1200px){
-  html:lang(en)[data-agent=dsh] .header-actions .appearance-trigger span {display:none}
+  html:lang(en):is([data-agent=dsh],[data-agent=agy]) .header-actions .appearance-trigger span {display:none}
 }
 @media(max-width:980px){
-  html:lang(en)[data-agent=dsh] #activityButton .status-pill {font-size:0;gap:0}
-  html:lang(en)[data-agent=dsh] #activityButton {gap:8px}
+  html:lang(en):is([data-agent=dsh],[data-agent=agy]) #activityButton .status-pill {font-size:0;gap:0}
+  html:lang(en):is([data-agent=dsh],[data-agent=agy]) #activityButton {gap:8px}
 }
 /* Account refresh is independent of the local display update interval. */
 .quota-actions {display:flex;align-items:center;gap:5px}

@@ -1,7 +1,7 @@
 //! Read-only adapters for local agent logs. Only usage, clocks and sanitized
 //! routing identifiers reach the index. Never treat tool output as a log.
 use crate::{
-    App, Config, collector, db,
+    App, Config, agy, collector, db,
     model::{self, DAY, Record, Samples, day_start, digest, now, text, time, valid_id},
     quota::{self, Quota},
 };
@@ -28,6 +28,7 @@ pub enum Mode {
     Pi,
     Dsh,
     Claude,
+    Agy,
 }
 impl Mode {
     pub fn parse(s: &str) -> Option<Self> {
@@ -36,6 +37,7 @@ impl Mode {
             "pi" => Some(Self::Pi),
             "dsh" => Some(Self::Dsh),
             "claude" => Some(Self::Claude),
+            "agy" => Some(Self::Agy),
             _ => None,
         }
     }
@@ -45,6 +47,7 @@ impl Mode {
             Self::Pi => "pi",
             Self::Dsh => "dsh",
             Self::Claude => "claude",
+            Self::Agy => "agy",
         }
     }
     pub fn label(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Mode {
             Self::Pi => "Pi",
             Self::Dsh => "DeepSeek Harness",
             Self::Claude => "Claude Code",
+            Self::Agy => "Antigravity",
         }
     }
     fn config(self, base: &Config) -> Result<Config> {
@@ -60,6 +64,7 @@ impl Mode {
             Self::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent"),
             Self::Dsh => ("DSH_HOME", ".dsh"),
             Self::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
+            Self::Agy => ("AGY_HOME", ".gemini"),
             Self::Codex => return Ok(base.clone()),
         };
         let home = crate::configured_path(key)
@@ -74,6 +79,9 @@ impl Mode {
         })
     }
     fn logs(self, cfg: &Config) -> PathBuf {
+        if self == Self::Agy {
+            return cfg.home.clone();
+        }
         cfg.home.join(if self == Self::Claude {
             "projects"
         } else {
@@ -179,6 +187,14 @@ fn step(data: &Value) -> Option<(i64, i64)> {
 }
 impl Cursor {
     fn feed(&mut self, mode: Mode, row: &Value, fallback: &str) -> Option<Reading> {
+        if mode == Mode::Agy {
+            let (record, cost) = agy::response(row, fallback)?;
+            return Some(Reading {
+                record,
+                cost,
+                parent: None,
+            });
+        }
         let k = text(&row["type"]);
         let m = &row["message"];
         let d = &row["data"];
@@ -496,7 +512,9 @@ fn index_file(
         return Ok(());
     }
     let packed = compressed(file);
-    if packed || length <= cp.length || offset > length {
+    // Antigravity regenerates its transcript, including previously partial
+    // steps. Stable conversation/step keys make replay safe.
+    if packed || app.mode == Mode::Agy || length <= cp.length || offset > length {
         offset = 0;
         cp = Checkpoint::default()
     }
@@ -507,12 +525,18 @@ fn index_file(
     let mut seen = HashSet::new();
     let mut line = Vec::new();
     let mut events = Vec::new();
+    let fallback = if app.mode == Mode::Agy {
+        agy::conversation(file).context("invalid transcript path")?
+    } else {
+        &key[..24]
+    };
     loop {
         if app.closing.load(Ordering::Relaxed) {
             return Ok(());
         }
         let n = collector::read_line(&mut reader, &mut line)?;
-        if n == 0 || (!packed && n <= collector::MAX_LINE && line.last() != Some(&b'\n')) {
+        let partial = !packed && n <= collector::MAX_LINE && line.last() != Some(&b'\n');
+        if n == 0 || (partial && app.mode != Mode::Agy) {
             break;
         }
         offset += n as u64;
@@ -522,13 +546,15 @@ fn index_file(
         }
         let row: Value = match serde_json::from_slice(&line) {
             Ok(r) => r,
+            Err(_) if partial => break,
             Err(_) if !packed => {
                 stats.malformed += 1;
                 continue;
             }
             Err(e) => return Err(e.into()),
         };
-        if !cp.cursor.seeded
+        if app.mode != Mode::Agy
+            && !cp.cursor.seeded
             && matches!(
                 text(&row["type"]),
                 "rate_limits"
@@ -544,7 +570,7 @@ fn index_file(
         {
             events.push(q);
         }
-        if let Some(reading) = cp.cursor.feed(app.mode, &row, &key[..24])
+        if let Some(reading) = cp.cursor.feed(app.mode, &row, fallback)
             && reading.record.at >= from
         {
             save_row(&tx, reading, &mut seen)?;
@@ -608,9 +634,22 @@ fn read_quota(app: &App, db: &Connection, q: &mut Quota) {
             .and_then(|s| s.duration_since(UNIX_EPOCH).ok())
             .map(|s| s.as_millis() as i64)
         && let Ok(data) = model::read_json(&path)
-        && let Some(event) = quota_event(app.mode, data.get("rate_limits").unwrap_or(&data), at)
     {
-        q.ingest(db, vec![event]);
+        if app.mode == Mode::Agy && data["version"] == 1 && data["windows"].is_array() {
+            let items = data["windows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(32)
+                .filter(|w| text(&w["limitId"]).starts_with("agy."))
+                .filter_map(|w| quota::event(w, at, false))
+                .collect();
+            q.ingest(db, items);
+        } else if let Some(event) =
+            quota_event(app.mode, data.get("rate_limits").unwrap_or(&data), at)
+        {
+            q.ingest(db, vec![event]);
+        }
     }
 }
 
@@ -637,7 +676,16 @@ fn collect(app: &App) -> Result<()> {
             continue;
         }
         let mut paths = Vec::new();
-        let mut failed = usize::from(files(&root, 0, &mut paths).is_err());
+        let mut failed = 0;
+        if app.mode == Mode::Agy {
+            for p in agy::transcripts(&root, &mut failed) {
+                if let Ok(m) = fs::metadata(&p) {
+                    paths.push((p, signature(&m)));
+                }
+            }
+        } else {
+            failed = usize::from(files(&root, 0, &mut paths).is_err());
+        }
         let start = day_start(now());
         let from = start - 89 * DAY;
         let mut dirty = first || day != start || manual;
@@ -668,7 +716,12 @@ fn collect(app: &App) -> Result<()> {
         read_quota(app, &db, &mut q);
         let old = app.view();
         if dirty || changed || retries != failed || old.quota != q.status() {
-            let agents = db::Directory::load(&db, HashMap::new())?;
+            let titles = if app.mode == Mode::Agy {
+                agy::relationships(&root, known.keys(), &db)?
+            } else {
+                HashMap::new()
+            };
+            let agents = db::Directory::load(&db, titles)?;
             let limits = db::update_samples(&db, &mut Samples::default())?;
             let (live, recent) = db::recent(&db, &limits, &agents)?;
             let costs = db::prices_since(&db, from)?;
@@ -677,7 +730,7 @@ fn collect(app: &App) -> Result<()> {
             let last = recent.first().and_then(|r| r["at"].as_i64());
             let summary = daily(&db, from)?;
             let status = json!({"sourceReady":failed==0,"discovered":true,"files":known.len(),"records":total,"lastEvent":last,
-                "sourcePresent":root.is_dir(),"failedFiles":failed,"unresolvedParents":0,"backlog":0,"startedAt":started,
+                "sourcePresent":if app.mode==Mode::Agy{!known.is_empty()}else{root.is_dir()},"failedFiles":failed,"unresolvedParents":0,"backlog":0,"startedAt":started,
                 "errors":failed,"malformed":stats.malformed,"oversized":stats.oversized,"bytesRead":stats.bytes,
                 "compressedFiles":known.keys().filter(|p|compressed(p)).count(),"scanning":false,
                 "error":(failed>0).then_some("部分本机日志暂时无法读取，后台将重试。")});
@@ -705,7 +758,7 @@ fn collect(app: &App) -> Result<()> {
 }
 
 // Explicit, opt-in stdin adapter. The caller can pass a full status line,
-// but only the two numeric limits are ever written to disk or stdout.
+// but retain only quota identifiers, percentages and timestamps.
 pub fn statusline(cfg: &Config, mode: Mode) -> Result<()> {
     let mut bytes = Vec::new();
     std::io::stdin()
@@ -715,6 +768,32 @@ pub fn statusline(cfg: &Config, mode: Mode) -> Result<()> {
     ensure!(bytes.len() <= 1_048_576, "status line too large");
     let payload: Value = serde_json::from_slice(&bytes).context("invalid status line")?;
     let at = now();
+    if mode == Mode::Agy {
+        let windows = agy::windows(&payload, at);
+        if !windows.is_empty() {
+            agy::store(&mode.config(cfg)?.state, &windows)?;
+            let mut labels = Vec::new();
+            for q in &windows {
+                let mut label = text(&q["limitName"]).to_owned();
+                for key in ["primary", "secondary"] {
+                    let w = &q[key];
+                    if let Some(used) = w["usedPercent"].as_f64()
+                        && w["resetAt"].as_f64().is_none_or(|s| s * 1000. > at as f64)
+                    {
+                        let name = if w["minutes"].as_f64() == Some(300.) {
+                            "5h"
+                        } else {
+                            "7d"
+                        };
+                        label.push_str(&format!(" {name} {:.0}%", 100. - used));
+                    }
+                }
+                labels.push(label);
+            }
+            println!("{}", labels.join(" | "));
+            return Ok(());
+        }
+    }
     let Some(event) = quota_event(mode, payload.get("rate_limits").unwrap_or(&payload), at) else {
         println!("{}  5h —  7d —", mode.label());
         return Ok(());
@@ -787,7 +866,7 @@ mod tests {
     #[test]
     fn reject_unrelated_messages_and_invalid_native_readings() {
         let row = json!({"type":"message","timestamp":now(),"message":{"role":"user","usage":{"input":1,"output":2}}});
-        for mode in [Mode::Pi, Mode::Dsh, Mode::Claude] {
+        for mode in [Mode::Pi, Mode::Dsh, Mode::Claude, Mode::Agy] {
             assert!(Cursor::default().feed(mode, &row, "unused").is_none());
             assert!(quota_event(mode,&json!({"five_hour":{"used_percentage":-0.1},"seven_day":{"used_percentage":105}}),now()).is_none());
         }

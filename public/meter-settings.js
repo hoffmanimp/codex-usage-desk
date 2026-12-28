@@ -52,6 +52,7 @@ const DeskMeterSettings=(()=>{
       }
     }
     const state={name:agent,english:I18n.lang==='en',light:document.documentElement.dataset.theme==='light',detail};
+    if(DeskModes.mode==='agy')state.group=current?.limitName;
     for(const k of ['week','short']){
       const select=$(k+'Row').querySelector('select'),range=settings[k+'Range'];
       const visible=scope==='all'||scope===k;

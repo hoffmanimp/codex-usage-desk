@@ -14,7 +14,7 @@ function storedChoice(key, values, fallback) {
 function saveChoice(key, value) {
   try { localStorage.setItem(DeskModes.key(key), value); } catch { /* Keep controls usable without persistent storage. */ }
 }
-days=Number(storedChoice('desk.days',DeskModes.codex?['1','7','30']:['1','7','30','90'],'1'));
+days=Number(storedChoice('desk.days',DeskModes.codex?['1','7','30']:['1','7','30','90'],DeskModes.mode==='agy'?'30':'1'));
 windowSeconds=Number(storedChoice('desk.window',['60','300','900'],'300'));
 chartMode=storedChoice('desk.chart',['tokens','cost'],'tokens');
 $('requestSort').value=storedChoice('desk.requestSort',['newest','oldest','cost','duration','output'],'newest');
@@ -120,7 +120,7 @@ function render() {
   $('throughput').textContent=decimal(l.throughput);
   $('responseCount').textContent=I18n.tpl`${num(l.count)} 次`;$('timedCount').textContent=I18n.tpl`${l.streamCount} / ${l.count} 次`;
   $('medianTps').textContent=l.median==null?'—':I18n.tpl`${decimal(l.median)} Token/秒`;
-  drawSpeed();renderQuota();if(DeskModes.codex)renderResetCredits();renderTable();
+  drawSpeed();renderQuota();if(DeskModes.codex||DeskModes.mode==='agy')renderResetCredits();renderTable();
 }
 
 function renderOverview() {
@@ -141,6 +141,7 @@ function renderOverview() {
   $('cacheMeta').textContent=h.available?I18n.tpl`缓存读取 ${compact(h.total.cached)}`:'—';
   $('freshInput').textContent=h.available?I18n.tpl`未缓存输入 ${compact(h.total.input)}${h.total.written?I18n.tpl` · 写入 ${compact(h.total.written)}`:''}`:I18n.t('等待快照');
   $('reasoningMeta').textContent=h.available?I18n.tpl`推理 ${compact(h.total.reasoning)} · ${percent(h.total.output?h.total.reasoning/h.total.output:0)}`:I18n.t('等待快照');
+  if(DeskModes.mode==='agy'&&h.available&&!h.total.reasoning)$('reasoningMeta').textContent=I18n.t('未单列推理 Token');
   const input = h.total.input + h.total.cached + (h.total.written || 0);
   $('inputMeta').textContent = h.available ? I18n.tpl`输入 ${compact(input)} · 输出 ${compact(h.total.output)}` : '—';
   $('inputMeta').title = h.available ? num(input) + ' + ' + num(h.total.output) : '';
@@ -309,6 +310,7 @@ const modelColors = ['--cached','--fresh','--purple','--spend','--pink','--lime'
 const modelColor = i => `var(${modelColors[i%modelColors.length]})`;
 const modelShare = n => n > 0 && n < .001 ? '&lt;0.1%' : percent(n);
 function modelLabel(m) {
+  if(DeskModes.mode==='agy'&&m.name==='system-checkpoint')return I18n.t('上下文压缩');
   const retirement = data.pricing?.deprecations?.[m.name];
   return esc(m.name) + (m.fallback ? I18n.t(' · 估算') : '') +
     (retirement ? I18n.tpl` · 公告下架 ${esc(retirement.shutdownDate)}` : '');

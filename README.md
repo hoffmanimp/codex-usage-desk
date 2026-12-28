@@ -2,7 +2,7 @@
 
 **English** · [中文](README.zh-CN.md)
 
-A local, read-only dashboard for Codex, Pi, DeepSeek Harness and Claude Code. Switch between separate usage, task and speed reports and see the selected agent’s remaining quota beside the Windows weather button.
+A local, read-only dashboard for Codex, Pi, DeepSeek Harness, Claude Code and Antigravity. Switch between separate usage, task and speed reports and see the selected agent’s remaining quota beside the Windows weather button.
 
 ## Quick start
 
@@ -49,12 +49,21 @@ Select the agent name next to the moon in the top left. The app remembers your c
 | Pi | `~/.pi/agent/sessions` | `PI_CODING_AGENT_DIR` |
 | DeepSeek Harness (`dsh`) | `~/.dsh/sessions` | `DSH_HOME` |
 | Claude Code | `~/.claude/projects` | `CLAUDE_CONFIG_DIR` |
+| Antigravity (`agy`) | `~/.gemini/{antigravity,antigravity-cli,antigravity-ide}/brain` | `AGY_HOME` |
 
-Pi, DeepSeek Harness and Claude Code index the last 90 days of JSONL sessions on first use, including Zstandard archives. Select **Last 90 days** to see older activity. Each index lives at `.state/agents/<mode>/timing.sqlite`. Local API requests can specify `?mode=pi`, `?mode=dsh` or `?mode=claude`. The default is Codex. The `CODEX_DESK_STATE` override applies to all modes.
+Pi, DeepSeek Harness, Claude Code and Antigravity index the last 90 days of JSONL sessions on first use, including Zstandard archives. Select **Last 90 days** to see older activity. Each index lives at `.state/agents/<mode>/timing.sqlite`. Local API requests can specify `?mode=pi`, `?mode=dsh`, `?mode=claude` or `?mode=agy`. The default is Codex. The `CODEX_DESK_STATE` override applies to all modes.
 
 - Input includes uncached, cache-read and cache-write tokens. Output includes reasoning. Repeated Claude Code messages with the same session and message ID count once.
 - Effective speed requires elapsed time. Generation speed also requires a streaming interval. The DeepSeek Harness reader matches step and first-output timestamps. Responses without timings still count toward usage.
-- The three new modes use USD costs reported by their own logs. The ccusage snapshots, historical API pricing, account checks and reset credits described below apply only to Codex.
+- The four other modes use USD costs reported by their own logs. The ccusage snapshots, historical API pricing and reset credits described below apply only to Codex.
+
+## Antigravity
+
+Select **Antigravity** in the top-left menu. Its initial view covers 30 days. The dashboard reads generated `<conversation>/.system_generated/logs/transcript.jsonl` files under each brain directory, falling back to `transcript_full.jsonl`. It deduplicates mirrored step IDs, includes context summaries and failed steps with explicit counters, and groups subagents under their parent. It reads optional titles from the local summary database into memory. Prompt text and thinking text stay out of the index. Missing costs, timings and separate reasoning counts stay unknown.
+
+Quota requires a signed-in [Antigravity CLI](https://antigravity.google/docs/cli/reference/) with `agy usage --json`. The dashboard checks on first selection and every five minutes by default while this mode is active. Change its interval or select **Manual only** independently of Codex. Switch between available model groups on the quota card. The taskbar and forecasts follow the selected group. Missing reset times stay unknown.
+
+The CLI is optional for local usage and is distributed separately. The dashboard searches the regular install directories, PATH and `%LOCALAPPDATA%\CodexUsageDesk\tools\agy`. You can also pipe a [status line](https://antigravity.google/docs/cli/statusline/) payload or the CLI usage JSON to `codex-usage-desk.exe --statusline agy`. Only model group identifiers, quota percentages and timestamps are retained. If using this feed alone, select **Manual only**.
 
 ## Taskbar quota
 
@@ -151,6 +160,8 @@ Usage is read from `.jsonl` and `.jsonl.zst` logs under `CODEX_HOME`; original l
 | `CODEX_DESK_PORT` | `48765`; listens on `127.0.0.1` only |
 | `CODEX_DESK_STATE` | `.state` under the project; override for a separate data directory |
 | `CODEX_DESK_CODEX_BIN` | Optional native Codex executable used for quota and reset-credit queries |
+| `CODEX_DESK_AGY_BIN` | Absolute path to the native agy executable for quota queries |
+| `AGY_HOME` | Antigravity log root, either the shared .gemini directory, one client data directory or its brain directory |
 
 Never upload `.state`, raw logs, credentials, keys or `.env` files. The release packager copies an explicit file set and checks for common secret formats and developer-specific paths. Public price checks access official OpenAI documentation. In Codex mode the app checks account limits automatically when needed. Select **Manual only** to turn this off.
 

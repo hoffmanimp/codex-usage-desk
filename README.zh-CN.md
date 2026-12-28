@@ -2,7 +2,7 @@
 
 [English](README.md) · **中文**
 
-本地只读面板，支持 Codex、Pi、DeepSeek Harness 和 Claude Code。可分别查看用量、响应速度、会话和模型分布，也可以在 Windows 任务栏查看当前模式的剩余额度。
+本地只读面板，支持 Codex、Pi、DeepSeek Harness、Claude Code 和 Antigravity。可分别查看用量、响应速度、会话和模型分布，也可以在 Windows 任务栏查看当前模式的剩余额度。
 
 ## 快速开始
 
@@ -49,12 +49,21 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode manual
 | Pi | `~/.pi/agent/sessions` | `PI_CODING_AGENT_DIR` |
 | DeepSeek Harness（`dsh`） | `~/.dsh/sessions` | `DSH_HOME` |
 | Claude Code | `~/.claude/projects` | `CLAUDE_CONFIG_DIR` |
+| Antigravity（`agy`） | `~/.gemini/{antigravity,antigravity-cli,antigravity-ide}/brain` | `AGY_HOME` |
 
-后三种模式首次打开时读取最近 90 天的 JSONL 会话，也支持 Zstandard 压缩文件。较早的活动可以在 **近 90 天** 查看。索引位于 `.state/agents/<模式>/timing.sqlite`，接口通过 `?mode=pi`、`?mode=dsh` 或 `?mode=claude` 选择，省略时使用 Codex。更换 `CODEX_DESK_STATE` 时，所有模式一起使用新的数据目录。
+后四种模式首次打开时读取最近 90 天的 JSONL 会话，也支持 Zstandard 压缩文件。较早的活动可以在 **近 90 天** 查看。索引位于 `.state/agents/<模式>/timing.sqlite`，接口通过 `?mode=pi`、`?mode=dsh`、`?mode=claude` 或 `?mode=agy` 选择，省略时使用 Codex。更换 `CODEX_DESK_STATE` 时，所有模式一起使用新的数据目录。
 
 - 输入包含普通输入、缓存读取和缓存写入。推理是输出的一部分。Claude Code 同一会话中重复上报的消息按消息 ID 合并。
 - 含等待的速度使用已记录的请求用时，生成速度还需要流式计时。DeepSeek Harness 可使用匹配步骤和首个输出事件。缺少计时的响应仍计入用量。
-- 新模式仅累计各自日志中记录的美元费用。下文的 ccusage 快照、历史 API 单价、账户查询和重置卡只适用于 Codex。
+- 其他模式仅累计各自日志中记录的美元费用。下文的 ccusage 快照、历史 API 单价和重置卡只适用于 Codex。
+
+## 使用 Antigravity
+
+在左上角选择 **Antigravity**，首次打开默认显示近 30 天。面板读取各个 brain 目录下的 `<会话>/.system_generated/logs/transcript.jsonl`，缺失时使用 `transcript_full.jsonl`。同一会话的相同步骤只计一次。上下文压缩和失败步骤有明确用量时也计入，子智能体按父会话归组。会话标题从本机摘要库读取，只保留在内存中。提示词和思考文本不写入索引。日志未提供的费用、计时和推理用量会标为缺失。
+
+查询额度需要已登录并支持 `agy usage --json` 的 [Antigravity CLI](https://antigravity.google/docs/cli/reference/)。首次切到此模式时查询一次，之后默认每 5 分钟刷新。可以单独设置间隔或选择 **仅手动**，不会改变 Codex 的设置。额度卡可切换模型组，任务栏和消耗预测跟随选中的组。未返回重置时间时不推算耗尽时间。
+
+本地用量统计不依赖 CLI。CLI 需另行安装，面板会在常规安装位置、PATH 和 `%LOCALAPPDATA%\CodexUsageDesk\tools\agy` 中查找。也可以将 [状态栏数据](https://antigravity.google/docs/cli/statusline/) 或额度命令的 JSON 输出传给 `codex-usage-desk.exe --statusline agy`。面板只保存模型组标识、额度百分比和时间。仅使用状态栏接入时可将自动刷新设为 **仅手动**。
 
 ## 天气右侧的额度条
 
@@ -151,6 +160,8 @@ Fast 依据日志档位识别，采用对应模型及档位价格。未记录档
 | `CODEX_DESK_PORT` | `48765`，只监听 `127.0.0.1` |
 | `CODEX_DESK_STATE` | 项目目录的 `.state`，可改为独立数据目录 |
 | `CODEX_DESK_CODEX_BIN` | 可指定查询额度和重置卡的原生 Codex 可执行文件 |
+| `CODEX_DESK_AGY_BIN` | 查询额度所用的 agy 原生可执行文件绝对路径 |
+| `AGY_HOME` | 可指定共享的 .gemini 目录、单个 Antigravity 客户端的数据目录或其 brain 目录 |
 
 不要上传 `.state`、原始日志、认证文件、密钥或 `.env`。发行打包按白名单复制程序文件，并检查常见凭据格式和开发者绝对路径。公开价格检查会访问 OpenAI 官方文档。Codex 默认按需自动查询账户额度，选择 **仅手动** 可关闭。
 

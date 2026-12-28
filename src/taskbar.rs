@@ -237,7 +237,7 @@ fn meter_content(
         return None;
     }
     Some(
-        json!({"name":s.mode.label(),"english":s.english,"detail":s.detail,
+        json!({"name":s.mode.label(),"group":(s.mode==Mode::Agy).then_some(&b["limitName"]),"english":s.english,"detail":s.detail,
         "week":week,"short":short,"minute":at/60_000}),
     )
 }
@@ -248,7 +248,9 @@ fn values(app: &App, s: &Settings) -> Option<Value> {
         let credits = app.credits.lock().unwrap();
         let q = quota::display(&snap.quota, &credits.windows);
         let buckets = q["buckets"].as_array()?;
-        let target = if s.bucket.is_empty() {
+        let target = if s.bucket.is_empty() && s.mode == Mode::Agy {
+            "agy.gemini"
+        } else if s.bucket.is_empty() {
             s.mode.name()
         } else {
             &s.bucket

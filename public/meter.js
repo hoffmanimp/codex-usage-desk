@@ -32,7 +32,14 @@ const DeskMeter=(()=>{
     meter.className='desk-meter';
     meter.classList.toggle('meter-light',state.light??matchMedia('(prefers-color-scheme:light)').matches);
     meter.innerHTML=icon+'<div class="meter-name"></div><div class="meter-values"></div>';
-    meter.querySelector('.meter-name').textContent=state.name;
+    const name=meter.querySelector('.meter-name');
+    name.textContent=state.name;
+    if(state.group){
+      const group=document.createElement('span');
+      group.className='meter-group-name';
+      group.textContent=state.group;
+      name.append(group);
+    }
     const list=meter.querySelector('.meter-values');
     for(const [i,row] of rows.entries()) {
       const item=document.createElement('div'),caption=document.createElement('span'),value=document.createElement('b');

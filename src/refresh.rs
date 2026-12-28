@@ -22,7 +22,7 @@ pub fn valid(minutes: u32) -> bool {
 enum Viewer {
     #[default]
     Idle,
-    Browser(i64),
+    Browser(Mode, i64),
     #[cfg(windows)]
     Desktop(Mode, String),
 }
@@ -99,11 +99,24 @@ impl Schedule {
         if matches!(self.viewer, Viewer::Desktop(..)) {
             return;
         }
-        self.viewer = if mode == Mode::Codex {
-            Viewer::Browser(at)
+        self.viewer = if matches!(mode, Mode::Codex | Mode::Agy) {
+            Viewer::Browser(mode, at)
         } else {
             Viewer::Idle
         };
+    }
+
+    pub fn active(&self, at: i64) -> Option<Mode> {
+        match self.viewer {
+            #[cfg(windows)]
+            Viewer::Desktop(mode, _) => Some(mode),
+            Viewer::Browser(mode, last) if (0..45_000).contains(&(at - last)) => Some(mode),
+            _ => None,
+        }
+    }
+
+    pub fn agy_due(&self, at: i64, initial: bool) -> bool {
+        self.due.is_some_and(|due| initial || at >= due)
     }
 
     pub fn ready(&mut self, at: i64, logs: &Value) -> bool {
@@ -115,7 +128,7 @@ impl Schedule {
             Viewer::Desktop(Mode::Codex, id) if !id.is_empty() => id.as_str(),
             #[cfg(windows)]
             Viewer::Desktop(Mode::Codex, _) => "codex",
-            Viewer::Browser(last) if (0..45_000).contains(&(at - last)) => "codex",
+            Viewer::Browser(Mode::Codex, last) if (0..45_000).contains(&(at - last)) => "codex",
             _ => return false,
         };
         if let Some(until) = quota::fresh_until(logs, bucket, at, self.minutes as i64 * MINUTE) {
@@ -219,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn no_background_requests_outside_codex_and_no_catch_up_bursts() {
+    fn no_codex_requests_from_other_modes_and_no_catch_up_bursts() {
         let t = now();
         let mut p = Schedule::new(1, t);
         assert!(!p.ready(t + MINUTE, &Value::Null));
@@ -227,6 +240,13 @@ mod tests {
         assert!(!p.ready(t + MINUTE, &Value::Null));
         p.browser(Mode::Pi, t + MINUTE);
         assert!(!p.ready(t + MINUTE, &Value::Null));
+        p.browser(Mode::Agy, t + MINUTE);
+        assert_eq!(p.active(t + MINUTE), Some(Mode::Agy));
+        assert_eq!(p.active(t + 2 * MINUTE), None);
+        assert!(!p.ready(t + MINUTE, &Value::Null));
+        assert!(p.agy_due(t, true));
+        assert!(!p.agy_due(t, false));
+        assert!(!Schedule::new(0, t).agy_due(t, true));
         #[cfg(windows)]
         {
             p.desktop(Mode::Dsh, "");

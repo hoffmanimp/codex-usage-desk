@@ -37,7 +37,7 @@ const DeskResetCredits = (() => {
       if(saving||!nonce||!intervals.includes(n)||(n===status.refresh?.minutes&&!status.refresh.configError))return;
       saving=true;saveError='';paint();
       try {
-        const response=await fetch('/api/quota/interval?minutes='+n,{method:'POST',headers:{'x-desk-token':nonce},signal:AbortSignal.timeout(6000)});
+        const response=await fetch(DeskModes.url('/api/quota/interval?minutes='+n),{method:'POST',headers:{'x-desk-token':nonce},signal:AbortSignal.timeout(6000)});
         if(!response.ok)throw Error('setting_failed');
         apply((await response.json()).resetCredits);
       }catch{
@@ -56,7 +56,8 @@ const DeskResetCredits = (() => {
       option.setAttribute('aria-checked',String(Number(option.dataset.minutes)===value));
     }
     const next=plan?.nextAt&&!paused?I18n.tpl`下次检查 ${clock(plan.nextAt)}`:'';
-    button.title=[I18n.t('额度自动刷新'),next,paused?I18n.t('采集已暂停'):value?I18n.t('优先读取本机日志，额度缺失或过期时只读查询账户。'):label].filter(Boolean).join(' · ');
+    const source=DeskModes.mode==='agy'?'agy usage --json':I18n.t('优先读取本机日志，额度缺失或过期时只读查询账户。');
+    button.title=[I18n.t('额度自动刷新'),next,paused?I18n.t('采集已暂停'):value?source:label].filter(Boolean).join(' · ');
     const note=$('quotaIntervalWarning');
     const message=saveError||(plan?.configError?I18n.t('设置读取失败，已暂停自动刷新，请重新选择。'):
       plan?.failures&&plan.nextAt&&!paused&&!status.running?I18n.tpl`查询失败，将在 ${clock(plan.nextAt)} 重试。`:'');
@@ -71,7 +72,8 @@ const DeskResetCredits = (() => {
       if(pending||!nonce||view(status,Date.now()).disabled)return;
       pending=true;actionError='';paint();
       try {
-        const response=await fetch('/api/reset-credits/refresh',{method:'POST',headers:{'x-desk-token':nonce},signal:AbortSignal.timeout(20000)});
+        const endpoint=DeskModes.mode==='agy'?'/api/agy/usage':'/api/reset-credits/refresh';
+        const response=await fetch(DeskModes.url(endpoint),{method:'POST',headers:{'x-desk-token':nonce},signal:AbortSignal.timeout(20000)});
         if(!response.ok)throw Error('request_failed');
         const result=await response.json();apply(result.resetCredits);
         await onRefresh();
@@ -84,6 +86,21 @@ const DeskResetCredits = (() => {
   function paint() {
     paintInterval();
     const v=view(status,now), button=$('resetCreditsRefresh'),quota=$('quotaRefresh');
+    if(DeskModes.mode==='agy'){
+      const busy=!!(pending||status.running);
+      const warning=$('quotaIntervalWarning');
+      const message=actionError||(status.error==='client_missing'?I18n.t('未找到 agy CLI。本地用量仍可查看，额度可通过状态栏接入。'):
+        status.error?I18n.t('未能读取额度，请确认 agy 已登录且支持 usage --json。'):'');
+      if(message&&!saveError){
+        warning.hidden=false;
+        warning.textContent=message;
+      }
+      quota.disabled=busy||v.disabled||!nonce;
+      quota.title=busy?I18n.t('查询中…'):v.disabled?I18n.tpl`请 ${Math.max(1,Math.ceil((status.manualAvailableAt-now)/1000))} 秒后再查询`:'agy usage --json';
+      quota.classList.toggle('updating',busy);
+      quota.setAttribute('aria-busy',String(busy));
+      return;
+    }
     $('resetCreditsCount').textContent=v.value;
     const next=status.refresh?.nextAt;
     $('resetCreditsTime').textContent=status.updatedAt?I18n.tpl`更新于 ${date(status.updatedAt)}（北京时间）`

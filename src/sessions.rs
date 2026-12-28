@@ -25,7 +25,7 @@ pub fn period(p: &Params) -> Result<i64> {
         .map_err(|_| anyhow::anyhow!("invalid_query"))?;
     ensure!(
         matches!(days, 1 | 7 | 30)
-            || (days == 90 && matches!(param(p, "mode", "codex"), "pi" | "dsh" | "claude")),
+            || (days == 90 && matches!(param(p, "mode", "codex"), "pi" | "dsh" | "claude" | "agy")),
         "invalid_query"
     );
     Ok(days)

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agents;
+mod agy;
 mod collector;
 mod db;
 #[cfg(windows)]
@@ -270,15 +271,19 @@ async fn dispatch(
         app.credits.lock().unwrap().refresh.browser(mode, now());
     }
     let app = if mode != Mode::Codex && path.starts_with("/api/") {
-        if !matches!(
-            path,
-            "/api/data"
-                | "/api/pause"
-                | "/api/refresh"
-                | "/api/sessions"
-                | "/api/sessions/detail"
-                | "/api/quota/history"
-        ) {
+        let agy_quota =
+            mode == Mode::Agy && matches!(path, "/api/agy/usage" | "/api/quota/interval");
+        if !agy_quota
+            && !matches!(
+                path,
+                "/api/data"
+                    | "/api/pause"
+                    | "/api/refresh"
+                    | "/api/sessions"
+                    | "/api/sessions/detail"
+                    | "/api/quota/history"
+            )
+        {
             return failure("forbidden");
         }
         let Ok(selected) = app.sources.get(&app, mode) else {
@@ -328,7 +333,9 @@ async fn dispatch(
                 }
                 Json(json!({"resetCredits":credits.status()})).into_response()
             }
-            "/api/reset-credits/refresh" => {
+            "/api/reset-credits/refresh" | "/api/agy/usage"
+                if (path == "/api/agy/usage") == (mode == Mode::Agy) =>
+            {
                 let job = Credits::start(app.clone(), true);
                 let started = job.is_some();
                 if let Some(job) = job {
@@ -357,7 +364,7 @@ async fn dispatch(
             if let Some(version)=prices.versions.iter().find(|v|text(&v["id"])==id){Json(version.as_ref()).into_response()}else{failure("not_found")}
         }
         "/api/sessions"|"/api/sessions/detail"|"/api/quota/history"=>query(app,path,p).await,
-        "/api/refresh"|"/api/pricing/check"|"/api/reset-credits/refresh"|"/api/quota/interval"|"/api/pause"=>failure("forbidden"),
+        "/api/refresh"|"/api/pricing/check"|"/api/reset-credits/refresh"|"/api/quota/interval"|"/api/agy/usage"|"/api/pause"=>failure("forbidden"),
         _=>asset(path,&headers,method==Method::HEAD),
     }
 }
@@ -506,7 +513,14 @@ async fn background(app: Arc<App>) {
             *app.resources.lock().unwrap() =
                 json!({"cpu":p.cpu_usage(),"memoryMb":p.memory() as f64/1048576.0});
         }
-        Credits::start(app.clone(), false);
+        let selected = app.credits.lock().unwrap().refresh.active(now());
+        if selected == Some(Mode::Agy) {
+            if let Ok(agy) = app.sources.get(&app, Mode::Agy) {
+                Credits::start(agy, false);
+            }
+        } else {
+            Credits::start(app.clone(), false);
+        }
         History::schedule(&app, false);
         Prices::start(&app.prices, &app.cfg.state, false);
     }
@@ -538,14 +552,14 @@ async fn main() -> Result<()> {
     {
         let mode = Mode::parse(name)
             .filter(|m| *m != Mode::Codex)
-            .context("expected pi, dsh or claude")?;
+            .context("expected pi, dsh, claude or agy")?;
         return agents::statusline(&config()?, mode);
     }
     let show = cfg!(windows) && (args.is_empty() || args == ["--desktop"]);
     let repair = args == ["--repair-timing"] || args == ["--repair-timing", "--apply"];
     ensure!(
         args.is_empty() || show || args == ["--server"] || repair,
-        "usage: codex-usage-desk [--desktop | --server | --version | --statusline pi|dsh|claude | --repair-timing [--apply]]"
+        "usage: codex-usage-desk [--desktop | --server | --version | --statusline pi|dsh|claude|agy | --repair-timing [--apply]]"
     );
     let result = run(show, repair, args.len() == 2).await;
     #[cfg(windows)]

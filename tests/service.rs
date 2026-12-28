@@ -48,6 +48,8 @@ impl Fixture {
             .env("PI_CODING_AGENT_DIR", dir.path().join("pi"))
             .env("DSH_HOME", dir.path().join("dsh"))
             .env("CLAUDE_CONFIG_DIR", dir.path().join("claude"))
+            .env("AGY_HOME", dir.path().join("agy"))
+            .env("CODEX_DESK_AGY_BIN", dir.path().join("missing-agy"))
             .env("CODEX_DESK_STATE", dir.path().join("state"))
             .env("CODEX_DESK_PORT", port.to_string())
             .env("CODEX_DESK_CODEX_BIN", dir.path().join("nonexistent"))
@@ -420,6 +422,136 @@ fn split_lines_archives_and_checkpoints_keep_one_ledger_entry() {
             .unwrap(),
         2
     );
+}
+
+#[test]
+fn antigravity_deduplicates_mirrors_groups_children_and_isolates_quota() {
+    let f = Fixture::new();
+    let t = chrono::Utc::now().timestamp_millis() - 10_000;
+    let transcript = |name: &str, step: u64, output: u64| {
+        json!({"step_index":step,
+        "created_at":t,"status":"DONE","source":"MODEL","type":"PLANNER_RESPONSE",
+        "model":name,"input_tokens":3,"cache_read_tokens":15,"output_tokens":output,
+        "thinking":"PRIVATE","content":"PRIVATE"})
+        .to_string()
+            + "\n"
+    };
+    for client in ["antigravity", "antigravity-cli"] {
+        let root = f
+            .state()
+            .join("agy")
+            .join(client)
+            .join("brain/main/.system_generated");
+        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::create_dir_all(root.join("subagents")).unwrap();
+        fs::write(
+            root.join("subagents/child.json"),
+            r#"{"conversationId":"child","private":"PRIVATE"}"#,
+        )
+        .unwrap();
+        let body = transcript("gemini-example", 0, 2);
+        fs::write(root.join("logs/transcript.jsonl"), &body).unwrap();
+        fs::write(root.join("logs/transcript_full.jsonl"), &body).unwrap();
+        fs::write(root.join("logs/other.jsonl"), transcript("wrong", 1, 500)).unwrap();
+    }
+    let child = f
+        .state()
+        .join("agy/antigravity-cli/brain/child/.system_generated/logs");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        child.join("transcript_full.jsonl"),
+        transcript("gemini-example", 0, 4).trim_end(),
+    )
+    .unwrap();
+    let data = |url: &str| -> Value {
+        let resp = f.client.get(f.url(url)).send().unwrap();
+        assert!(resp.status().is_success());
+        serde_json::from_slice(&resp.bytes().unwrap()).unwrap()
+    };
+    let root = data("/api/data");
+    let post = |url: &str| {
+        f.client
+            .post(f.url(url))
+            .header("x-desk-token", root["nonce"].as_str().unwrap())
+            .send()
+            .unwrap()
+    };
+    assert!(
+        post("/api/quota/interval?mode=agy&minutes=0")
+            .status()
+            .is_success()
+    );
+    assert_eq!(post("/api/reset-credits/refresh?mode=agy").status(), 403);
+    assert_eq!(post("/api/agy/usage?mode=pi").status(), 403);
+    assert!(
+        f.client
+            .post(f.url("/api/agy/usage?mode=agy"))
+            .send()
+            .unwrap()
+            .status()
+            == 403
+    );
+    let wait = |wanted: u64| {
+        let start = Instant::now();
+        loop {
+            let v = data("/api/data?mode=agy&days=90&periods=all");
+            if v["history"]["total"]["tokens"] == wanted {
+                break v;
+            }
+            assert!(start.elapsed() < Duration::from_secs(12));
+            thread::sleep(Duration::from_millis(150));
+        }
+    };
+    let v = wait(42);
+    assert_eq!(v["collector"]["records"], 2);
+    assert_eq!(v["history"]["total"]["cached"], 30);
+    assert!(v["versionedCost"]["amount"].is_null());
+    assert!(v["recent"][0]["stream"].is_null());
+    assert!(!v.to_string().contains("PRIVATE"));
+    assert_eq!(
+        data("/api/sessions?mode=agy&days=90&scope=conversation")["total"],
+        1
+    );
+    assert_eq!(
+        data("/api/sessions?mode=agy&days=90&scope=agent")["total"],
+        2
+    );
+    let mut pipe = Command::new(env!("CARGO_BIN_EXE_codex-usage-desk"))
+        .args(["--statusline", "agy"])
+        .env("CODEX_DESK_STATE", f.state().join("state"))
+        .env("AGY_HOME", f.state().join("agy"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        pipe.stdin.take().unwrap(),
+        "{}",
+        json!({"private":"PRIVATE","context_window":{"used_percentage":78},
+        "quota":{"gemini-5h":{"remaining_fraction":0.28,"reset_in_seconds":3600}}})
+    )
+    .unwrap();
+    let status = pipe.wait_with_output().unwrap();
+    assert!(status.status.success());
+    assert!(String::from_utf8_lossy(&status.stdout).contains("5h 28%"));
+    assert!(
+        !fs::read_to_string(f.state().join("state/agents/agy/quota.json"))
+            .unwrap()
+            .contains("PRIVATE")
+    );
+    fs::write(
+        child.join("transcript_full.jsonl"),
+        transcript("gemini-example", 0, 4) + &transcript("gemini-example", 1, 10),
+    )
+    .unwrap();
+    assert!(post("/api/refresh?mode=agy").status().is_success());
+    let v = wait(70);
+    assert_eq!(v["quota"]["limitId"], "agy.gemini");
+    assert_eq!(v["quota"]["primary"]["usedPercent"], 72.);
+    assert_eq!(v["resetCredits"]["refresh"]["minutes"], 0);
+    assert_eq!(data("/api/data")["resetCredits"]["refresh"]["minutes"], 5);
+    assert!(data("/api/data")["quota"].is_null());
+    assert!(data("/api/data")["recent"].as_array().unwrap().is_empty());
 }
 
 #[test]

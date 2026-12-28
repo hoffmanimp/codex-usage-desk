@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0
+
+- Add Antigravity as an isolated mode for desktop, IDE and agy CLI transcripts. Track model usage, cache reads, context summaries and parent/child conversations without counting mirrored steps twice.
+- Read model-group limits through the optional `agy usage --json` command or a status-line feed. Choose an independent refresh interval and follow the selected group on the Windows taskbar. Forecasts use real percentage readings and reset times.
+
 ## 0.8.0
 
 - Show projected time left below Windows taskbar balances. Preview the layout, choose which limits to show, switch to hourly usage or balances only, and adjust the taskbar lookbacks independently of the overview.

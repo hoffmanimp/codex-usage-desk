@@ -1,7 +1,7 @@
 'use strict';
 const DeskModes = (() => {
   const I18n=DeskI18n, $=id=>document.getElementById(id);
-  const names={codex:'Codex',pi:'Pi',dsh:'DeepSeek Harness',claude:'Claude Code'};
+  const names={codex:'Codex',pi:'Pi',dsh:'DeepSeek Harness',claude:'Claude Code',agy:'Antigravity'};
   function read(key,fallback) { try{return localStorage.getItem(key)??fallback;}catch{return fallback;} }
   const saved=read('desk.agent','codex'),mode=Object.hasOwn(names,saved)?saved:'codex';
   const codex=mode==='codex';
@@ -124,7 +124,9 @@ const DeskModes = (() => {
     const when=last?new Intl.DateTimeFormat(I18n.locale,{timeZone:'Asia/Shanghai',month:'short',day:'numeric'}).format(last):'';
     $('sourceSummary').textContent=names[mode]+' · '+(!c.discovered?I18n.t('正在读取本机记录'):!last?I18n.t('暂无响应记录'):I18n.tpl`最近响应 ${when}`);
     $('sourceDetail').textContent=last?I18n.tpl`近 90 天共 ${c.records} 次响应。费用和计时来自当前智能体的记录。`
+      :mode==='agy'?I18n.t('等待 Antigravity 写入会话记录。可用 AGY_HOME 指定数据目录。')
       :mode==='claude'?I18n.t('等待 Claude Code 会话。订阅额度可由状态栏接入。'):I18n.t('等待当前智能体写入新的会话记录。');
+    if(mode==='agy'&&last)$('sourceDetail').textContent=I18n.tpl`近 90 天共 ${c.records} 条用量记录，含上下文压缩。缺少费用或计时时显示破折号。`;
     $('snapshotLabel').title=I18n.t('仅统计当前智能体的本机响应记录');
   }
   return {mode,codex,key,url,meter,summary,choiceMenu,quotaMenu};

@@ -259,24 +259,45 @@ impl Credits {
         {
             let mut c = app.credits.lock().unwrap();
             let at = now();
-            if app.mode != crate::Mode::Codex
+            if !matches!(app.mode, crate::Mode::Codex | crate::Mode::Agy)
                 || app.closing.load(Ordering::Relaxed)
                 || c.running
                 || at - c.attempt < 30000
             {
                 return None;
             }
-            if !manual
-                && (app.paused.load(Ordering::Relaxed) || !c.refresh.ready(at, &app.view().quota))
-            {
-                return None;
+            if !manual {
+                if app.paused.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let ready = if app.mode == crate::Mode::Agy {
+                    c.refresh.agy_due(at, c.attempt == 0)
+                } else {
+                    c.refresh.ready(at, &app.view().quota)
+                };
+                if !ready {
+                    return None;
+                }
             }
             c.running = true;
             c.attempt = at;
             c.error = None;
         }
         Some(tokio::spawn(async move {
-            let result = timeout(Duration::from_secs(15), query_account(&app.cfg.home)).await;
+            let result = timeout(Duration::from_secs(15), async {
+                if app.mode == crate::Mode::Agy {
+                    crate::agy::query(&app.cfg.state)
+                        .await
+                        .map(|(at, windows)| AccountReading {
+                            at,
+                            windows,
+                            count: Ok(None),
+                        })
+                } else {
+                    query_account(&app.cfg.home).await
+                }
+            })
+            .await;
             let mut c = app.credits.lock().unwrap();
             c.running = false;
             let success = matches!(&result, Ok(Ok(r)) if r.count.is_ok());
@@ -292,6 +313,10 @@ impl Credits {
                     }
                     c.windows = reading.windows;
                     c.quota_checked = Some(reading.at);
+                    if app.mode == crate::Mode::Agy {
+                        app.rescan.store(true, Ordering::Relaxed);
+                        return;
+                    }
                     c.count = count;
                     c.updated = Some(reading.at);
                     if save_json(

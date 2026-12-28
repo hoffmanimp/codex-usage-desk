@@ -15,6 +15,9 @@
 .desk-meter .meter-low b {color:var(--low)}
 .desk-meter .meter-old {opacity:.74}
 .desk-meter .meter-name {font-weight:600;font-size:12px;line-height:15px}
+.desk-meter .meter-group-name {display:block;font-weight:400;font-size:11px;opacity:.85;white-space:nowrap}
+.desk-meter:is([data-layout=balance],[data-layout=small]) .meter-group-name {display:inline}
+.desk-meter:is([data-layout=balance],[data-layout=small]) .meter-group-name::before {content:' · '}
 .desk-meter .meter-values {display:flex;align-items:center}
 .desk-meter .meter-stat {
   display:grid;grid-template-columns:auto auto;align-items:baseline;justify-content:start;
