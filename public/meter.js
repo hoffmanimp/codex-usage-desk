@@ -16,7 +16,12 @@ const DeskMeter=(()=>{
     const p=project(w,w.at,now,w.fit);
     const old=w.carried||now-w.at>=900000;
     let hint='';
-    if(detail!=='balance'&&p?.rate>0){
+    if(detail==='credits'){
+      if(w.minutes===10080&&!old&&Number.isFinite(w.remainingCredits)&&w.remainingCredits>=0){
+        const n=w.remainingCredits;
+        hint='≈ '+(n>=10000?Number((n/1000).toFixed(1))+'k':Math.round(n))+' C';
+      }
+    }else if(detail!=='balance'&&p?.rate>0){
       if(detail==='rate')hint=(p.rate<.1?'<0.1':Number(p.rate.toFixed(1)))+'%/h';
       else if(p.state==='reset')hint=en?'To reset':'至重置';
       else hint='≈ '+duration(p.remaining);

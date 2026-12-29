@@ -251,6 +251,8 @@ impl Collector {
         let spool = app.cfg.state.join("history-source").join("sessions");
         fs::create_dir_all(&spool)?;
         let db = db::open(&app.cfg)?;
+        let versions = app.prices.lock().unwrap().versions.clone();
+        db::normalize_codex_costs(&db, &versions)?;
         db.execute("DELETE FROM responses WHERE at<?", [now() - 30 * DAY])?;
         let mut samples = Samples::default();
         let limits = db::update_samples(&db, &mut samples)?;
@@ -518,6 +520,9 @@ pub fn run(app: &App) -> Result<()> {
         }
         let versions = app.prices.lock().unwrap().versions.clone();
         if collector.price_revision != versions.len() {
+            if collector.price_revision != usize::MAX {
+                db::normalize_codex_costs(&collector.db, &versions)?;
+            }
             db::backfill(&collector.db, &versions)?;
             collector.price_revision = versions.len();
             collector.hourly = Value::Null;

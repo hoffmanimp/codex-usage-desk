@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.0
+
+- Show the estimated weekly total, local usage and remaining allowance in base USD on Overview. The current cycle loads automatically and stays independent of the date filter. Expand Details in place to see the last 30 days of cycles and calibrate estimates. A read-only JSON command is available for offline use.
+- Use one base-rate estimate for Codex across the overview, daily and hourly charts, sessions, individual responses, exports and weekly replay. Recalculate historical long requests with their original model, tier and price version. Show the cached-input share in the overview help.
+- Match weekly expenses by response ID even when delivery and usage timestamps straddle the history cutoff. Keep the weekly and five-hour forecasts tied to observed percentages.
+- Compare shared consumption with local Codex credits over the same observations. Attribute the difference to Work only when the user confirms that no other usage applied. Show rounding uncertainty.
+- Add an optional weekly credit estimate to the Windows taskbar. Existing percentage and time settings remain the default.
+- Exclude delivery bursts before they can distort the speed baseline. Compare headline rates on matched responses, preserving valid elapsed times and all token and cost records.
+
+## 0.9.1
+
+- Keep the Windows quota meter visible when the taskbar refreshes or you switch apps. Restore its stacking order without moving the window or taking focus.
+- Retry brief taskbar measurement failures and recheck the available space after shell animations. Hide the meter when the taskbar is hidden, another window covers the gap or the space is too small. Quota polling keeps its existing schedule.
+
 ## 0.9.0
 
 - Add Antigravity as an isolated mode for desktop, IDE and agy CLI transcripts. Track model usage, cache reads, context summaries and parent/child conversations without counting mirrored steps twice.

@@ -55,7 +55,7 @@ Pi, DeepSeek Harness, Claude Code and Antigravity index the last 90 days of JSON
 
 - Input includes uncached, cache-read and cache-write tokens. Output includes reasoning. Repeated Claude Code messages with the same session and message ID count once.
 - Effective speed requires elapsed time. Generation speed also requires a streaming interval. The DeepSeek Harness reader matches step and first-output timestamps. Responses without timings still count toward usage.
-- The four other modes use USD costs reported by their own logs. The ccusage snapshots, historical API pricing and reset credits described below apply only to Codex.
+- The four other modes use USD costs reported by their own logs. The ccusage snapshots, historical base rates and reset credits described below apply only to Codex.
 
 ## Antigravity
 
@@ -104,19 +104,40 @@ Open **Appearance**. Use **Change** under Dark background or Light background to
 | Overview | Today, 7-day and 30-day token, cache, output and estimated-cost summaries |
 | Conversation totals | Main sessions plus all explicitly related nested subagents, with each response counted once; optional agent-only view |
 | Response details | Search, sort, freeze, pagination, CSV export and inspectable cost formulas |
-| Cost estimates | Original recorded model, tier, context and price version; current prices never reprice frozen amounts |
+| Usage equivalent | Base rates from the original model, speed and price version at every context length |
 | Speed | Generation speed, speed including wait and whole-window throughput; missing timing never removes usage |
 | Quota | Remaining balance, reset time and observation age for each reported window |
 | Quota history | On-demand 24-hour, 7-day and 30-day views collected after activation, without a startup log rescan |
 | Manual reset credits | Available reset count and last query time, fetched together with quota |
 
-Total tokens are input + output. Cached tokens are a subset of input; reasoning tokens are a subset of output. Costs are **API-equivalent estimates in USD**, not subscription charges or official bills. Unpriced responses remain unknown, not free.
+Total tokens equal input plus output. Cached tokens are included in input and reasoning tokens in output. **Usage equivalent** uses [base prices](https://developers.openai.com/api/docs/pricing) for each model and speed at all context lengths. Dollar estimates are for comparison only. Check the account percentage for actual quota use. Missing rates leave the response unpriced.
 
-The overview uses pinned `ccusage 20.1.4` snapshots. Session and response analytics use the response index, so coverage and update times can differ. Overview auto-refresh runs at most once every 15 minutes; incremental collection continues independently. The recent-response table contains 200 records, while session details use the full index for the selected range.
+The overview takes token counts from pinned `ccusage 20.1.4` snapshots, updated at most once every 15 minutes. Dollar estimates and session details use the continuously updated response index. Coverage and update times may differ. The recent-response table contains 200 records. Session details use the full index for the selected range.
 
-Open the cost card’s help and expand **Another estimate: offline reference cost** to see the estimate and the bundled ccusage version. When that catalog changes, the dashboard rebuilds the offline estimate as soon as the index is ready. Previously recorded amounts retain their historical rates.
+Open the usage card’s help to see how much came from cached input. On upgrade, the app recalculates historical long requests at their original base rates. Token categories, model, speed, cache write duration and price version are preserved. Missing historical versions leave those requests unpriced. Later price updates apply to future requests.
 
 Fast is identified from the logged tier and priced using the corresponding model/tier rates. Missing tiers are labelled as Standard assumptions. A service downgrade that is absent from the logs cannot be verified.
+
+## Weekly capacity and Work usage
+
+**Codex → Overview** shows the estimated cycle total, local usage and remaining allowance in base USD below the usage cards. This row follows the account’s weekly reset even when switching the overview between today, seven days and thirty days. Expand **Details** in place to inspect the estimate, shared usage, past cycles and calibration. Switching units inside Details only affects the expanded content.
+
+The overview automatically reads up to 30 days of local sessions. The first scan can take tens of seconds. The index stays in memory and updates incrementally. The replay makes no account requests. The rest of the app keeps its existing refresh settings. Choose **Credits** under taskbar settings to display a weekly estimate beside the observed balance when available.
+
+- Local credits use the [OpenAI credit rate card](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business) as weights and the [included usage speed multipliers](https://learn.chatgpt.com/docs/pricing) checked on December 29, 2026. Request and turn tags take precedence over earlier same-model thread settings. The app flags standard-speed assumptions.
+- **Base USD** estimates subscription usage without a long-context surcharge. The replay uses each response’s original model, speed, price version and token categories at short-context rates. With complete coverage, the cycle’s local base dollars per credit convert capacity and remaining credits. Missing rates leave only a subtotal. This assumption is for comparison. The account percentage remains authoritative.
+- Overview, charts, sessions, recent responses and exports use the same base prices. Weekly replay groups activity by account and reset time. Overview ranges use local records by date, so coverage may differ. Offline JSON reports the subtotal as `baseUsd` and the number of priced responses as `baseUsdCount`. Weekly and five-hour projections use observed changes in the respective quota percentages, independently of the dollar estimate.
+- Replay selects the latest observed account, groups weekly readings by plan and reset time, and uses the midpoint of each single percentage step. Multi-point jumps and gaps of at least five hours start new runs. The model requires five comparable changes, allows nonnegative background consumption and uses same-account catalog timestamps as hints. The single-step median is diagnostic only. Ambiguous data stays pending.
+- Early resets close the prior cycle. Late readings cannot refill an exhausted cycle. Sustained changes can produce a new estimate for the latest segment. Split, incomplete and mixed-model cycles and those with under 30 points of net movement are excluded from history. Below 5% usage, two to six eligible cycles can supply a reference for the same account, plan and model.
+- Work and other shared usage is the estimated total change minus local credits over matching observations. Only attribute the residual to Work when that and local Codex were your only uses. The displayed range accounts for percentage rounding only. Other devices, Chat, delayed reporting and shared use proportional to local spend can bias the result. This cannot establish a bill or a purchased credit balance.
+- To calibrate, select a completed interval with only local Codex usage. The selection lasts until exit. Times use the local time zone. The design was informed by [HemoQuota PR #5](https://github.com/Small-tailqwq/HemoQuota/pull/5).
+
+For fully offline JSON output, run the following in the installation folder. No server, login lookup, network checks or ledger writes are involved. Repeat the optional `--codex-only FROM TO` argument for additional confirmed intervals. Use zoned RFC 3339 times with an inclusive start and exclusive end.
+
+```powershell
+.\codex-usage-desk.exe --local-codex | Out-String
+.\codex-usage-desk.exe --local-codex --codex-only 2026-12-25T08:00:00+08:00 2026-12-25T12:00:00+08:00 | Out-String
+```
 
 ## Quota forecasts
 

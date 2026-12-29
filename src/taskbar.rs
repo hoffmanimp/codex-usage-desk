@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -24,10 +24,20 @@ use tao::{
 };
 use uiautomation::{
     core::UIAutomation,
-    types::{Point, TreeScope, UIProperty},
+    types::{TreeScope, UIProperty},
 };
 use winsafe::{self as win, co};
-use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{PageLoadEvent, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+
+// Geometry (UI Automation), stacking (Win32), and quota data each have their
+// own cadence. Stacking must keep working when nothing else has changed.
+const METER_TICK: Duration = Duration::from_millis(125);
+const ORDER_CHECK: Duration = Duration::from_millis(32);
+const STACK_INTERVAL: Duration = Duration::from_millis(500);
+const PROBE_INTERVAL: Duration = Duration::from_secs(2);
+const PROBE_RETRY: Duration = Duration::from_millis(200);
+const MISS_GRACE: Duration = Duration::from_millis(800);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +54,7 @@ enum Detail {
     Time,
     Rate,
     Balance,
+    Credits,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -79,9 +90,11 @@ impl Settings {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Gap {
-    tray_above: bool,
+    // Identity and bounds of the specific shell we measured.
+    tray: isize,
+    bounds: [i32; 4],
     left: i32,
     right: i32,
     top: i32,
@@ -110,63 +123,240 @@ impl Gap {
         })
     }
 }
-fn free_space(ui: &UIAutomation) -> Option<Gap> {
-    let class = ui
-        .create_property_condition(UIProperty::ClassName, "Shell_TrayWnd".into(), None)
-        .ok()?;
-    let desktop = ui.get_root_element().ok()?;
-    let bar = desktop.find_first(TreeScope::Children, &class).ok()?;
-    let lookup = |name: &str| {
-        let id = ui
-            .create_property_condition(UIProperty::AutomationId, name.into(), None)
-            .ok()?;
-        let button = bar.find_first(TreeScope::Descendants, &id).ok()?;
-        if button.is_offscreen().ok()? {
-            return None;
-        }
-        button.get_bounding_rectangle().ok()
-    };
-    let weather = lookup("WidgetsButton")?;
-    let start = lookup("StartButton")?;
-    let left = weather.get_right();
-    let right = start.get_left();
-    let top = weather.get_top().max(start.get_top());
-    let bottom = weather.get_bottom().min(start.get_bottom());
-    if right <= left || bottom <= top {
-        return None;
-    }
-    // This sample point stays outside the meter even when it is already visible.
-    let hit = ui
-        .element_from_point(Point::new(left + 2, (top + bottom) / 2))
-        .ok()?;
-    if hit.get_process_id().ok()? != bar.get_process_id().ok()? {
-        return None;
-    }
-    // Explorer can raise the taskbar without changing its geometry. Check
-    // which of the two windows comes first in the desktop's stacking order.
-    let meter = ui
-        .create_property_condition(UIProperty::ClassName, "UsageDeskQuotaMeter".into(), None)
-        .ok()?;
-    let owner = ui
-        .create_property_condition(
-            UIProperty::ProcessId,
-            (std::process::id() as i32).into(),
-            None,
-        )
-        .ok()?;
-    let pair = ui
-        .create_or_condition(class, ui.create_and_condition(meter, owner).ok()?)
-        .ok()?;
-    let front = desktop.find_first(TreeScope::Children, &pair).ok()?;
-    Some(Gap {
-        tray_above: front.get_process_id().ok()? == bar.get_process_id().ok()?,
-        left,
-        right,
-        top,
-        bottom,
-    })
+fn taskbar() -> Option<win::HWND> {
+    win::HWND::FindWindow(Some(win::AtomStr::from_str("Shell_TrayWnd")), None)
+        .ok()
+        .flatten()
 }
 
+fn bounds(r: win::RECT) -> [i32; 4] {
+    [r.left, r.top, r.right, r.bottom]
+}
+
+// Ok(None) is a confirmed absence of space. A failed UIA read is not proof
+// that the weather button disappeared (Explorer can rebuild the tree).
+fn free_space(ui: &UIAutomation) -> Result<Option<Gap>> {
+    // Searching the desktop also queries unrelated windows, including
+    // WebView2 while it rebuilds its accessibility tree during a reload.
+    let Some(tray) = taskbar() else {
+        return Ok(None);
+    };
+    let rect = tray.GetWindowRect()?;
+    let bar = ui.element_from_handle((tray.ptr() as isize).into())?;
+    let lookup = |name: &str| -> Result<_> {
+        let id = ui.create_property_condition(UIProperty::AutomationId, name.into(), None)?;
+        let button = bar.find_first(TreeScope::Descendants, &id)?;
+        Ok((button.get_bounding_rectangle()?, button.is_offscreen()?))
+    };
+    let (weather, weather_hidden) = lookup("WidgetsButton")?;
+    let (start, start_hidden) = lookup("StartButton")?;
+    let gap = Gap {
+        tray: tray.ptr() as isize,
+        bounds: bounds(rect),
+        left: weather.get_right(),
+        right: start.get_left(),
+        top: weather.get_top().max(start.get_top()),
+        bottom: weather.get_bottom().min(start.get_bottom()),
+    };
+    Ok(
+        (!weather_hidden && !start_hidden && gap.right > gap.left && gap.bottom > gap.top)
+            .then_some(gap),
+    )
+}
+
+#[derive(Default)]
+struct Measurements {
+    valid: Option<(Instant, Gap)>,
+    missed: Option<Instant>,
+}
+impl Measurements {
+    fn record(&mut self, at: Instant, reading: Result<Option<Gap>>) -> Duration {
+        match reading {
+            Ok(gap) => {
+                let changed = gap != self.valid.map(|(_, g)| g);
+                self.valid = gap.map(|g| (at, g));
+                self.missed = None;
+                if changed {
+                    return PROBE_RETRY;
+                }
+            }
+            Err(_) => {
+                let since = *self.missed.get_or_insert(at);
+                if at.duration_since(since) < MISS_GRACE {
+                    return PROBE_RETRY;
+                }
+                self.valid = None;
+            }
+        }
+        PROBE_INTERVAL
+    }
+
+    fn placement(&self, at: Instant, scale: f64, existing: Option<Frame>) -> Option<(Gap, Frame)> {
+        let (last, gap) = self.valid?;
+        let frame = gap.place(scale, 256.)?;
+        let expired = self
+            .missed
+            .is_some_and(|t| at.duration_since(t) >= MISS_GRACE);
+        // A pending COM call is not a negative reading. Only keep the exact
+        // visible frame, still gated by fresh native checks in exposure().
+        // Never use stale geometry to move or re-open a hidden meter.
+        let current = at.duration_since(last) < PROBE_TIMEOUT || existing == Some(frame);
+        (!expired && current).then_some((gap, frame))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Exposure {
+    Clear,
+    Obscured,
+    Gone,
+}
+
+impl Gap {
+    // Always check the actual shell below the overlay before raising it. These
+    // probes are in physical pixels in the margins left by Gap::place.
+    fn exposure(self, f: Frame, meter: &win::HWND) -> Exposure {
+        let Some(tray) = taskbar() else {
+            return Exposure::Gone;
+        };
+        let right = f.x + f.w as i32;
+        let bottom = f.y + f.h as i32;
+        if tray.ptr() as isize != self.tray
+            || !tray.IsWindowVisible()
+            || !tray.GetWindowRect().is_ok_and(|r| {
+                bounds(r) == self.bounds
+                    && r.left <= f.x
+                    && r.right >= right
+                    && r.top <= f.y
+                    && r.bottom >= bottom
+            })
+        {
+            return Exposure::Gone;
+        }
+        let y = f.y + f.h as i32 / 2;
+        let clear = [f.x - 2, (f.x + right) / 2, right + 2]
+            .into_iter()
+            .all(|x| {
+                win::HWND::WindowFromPoint(win::POINT::with(x, y))
+                    .and_then(|h| h.GetAncestor(co::GA::ROOT))
+                    .is_some_and(|h| h.ptr() == tray.ptr() || h.ptr() == meter.ptr())
+            });
+        if clear {
+            Exposure::Clear
+        } else {
+            Exposure::Obscured
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Placement {
+    Idle,
+    Place(Frame),
+    Raise,
+    Hide,
+}
+
+// Check the short run of windows just above the meter. Bound traversal
+// during reordering and let the slow repair path handle a deeper stack.
+fn covered_by(hwnd: &win::HWND, other: isize) -> bool {
+    let mut next = hwnd.GetWindow(co::GW::HWNDPREV);
+    for _ in 0..16 {
+        let Ok(w) = next else { break };
+        if w.ptr() as isize == other {
+            return true;
+        }
+        next = w.GetWindow(co::GW::HWNDPREV);
+    }
+    false
+}
+
+#[derive(Default)]
+struct Layer {
+    frame: Option<Frame>,
+    raised: Option<Instant>,
+    blocked: Option<Instant>,
+}
+impl Layer {
+    fn plan(&mut self, at: Instant, target: Option<(Frame, Exposure)>, refresh: bool) -> Placement {
+        let hide = if self.frame.is_some() {
+            Placement::Hide
+        } else {
+            Placement::Idle
+        };
+        match target {
+            None | Some((_, Exposure::Gone)) => {
+                self.blocked = None;
+                hide
+            }
+            Some((f, Exposure::Obscured)) => {
+                // Never raise over another surface. Give a transient shell
+                // transition two ticks, but never keep an unsafe old frame.
+                let since = *self.blocked.get_or_insert(at);
+                if self.frame != Some(f) || at.duration_since(since) >= METER_TICK * 2 {
+                    hide
+                } else {
+                    Placement::Idle
+                }
+            }
+            Some((f, Exposure::Clear)) => {
+                let recovered = self.blocked.take().is_some();
+                if self.frame != Some(f) {
+                    Placement::Place(f)
+                } else if refresh
+                    || recovered
+                    || self
+                        .raised
+                        .is_none_or(|t| at.duration_since(t) >= STACK_INTERVAL)
+                {
+                    Placement::Raise
+                } else {
+                    Placement::Idle
+                }
+            }
+        }
+    }
+    fn apply(&mut self, hwnd: &win::HWND, at: Instant, action: Placement) -> win::SysResult<()> {
+        let flags = co::SWP::NOACTIVATE | co::SWP::NOOWNERZORDER;
+        let fixed = flags | co::SWP::NOMOVE | co::SWP::NOSIZE;
+        match action {
+            Placement::Idle => return Ok(()),
+            Placement::Hide => {
+                hwnd.SetWindowPos(
+                    win::HwndPlace::None,
+                    win::POINT::default(),
+                    win::SIZE::default(),
+                    fixed | co::SWP::HIDEWINDOW | co::SWP::NOZORDER,
+                )?;
+                self.frame = None;
+                self.raised = None;
+                return Ok(());
+            }
+            Placement::Place(f) => {
+                hwnd.SetWindowPos(
+                    win::HwndPlace::Place(co::HWND_PLACE::TOPMOST),
+                    win::POINT::with(f.x, f.y),
+                    win::SIZE::with(f.w as i32, f.h as i32),
+                    flags | co::SWP::SHOWWINDOW,
+                )?;
+                self.frame = Some(f);
+            }
+            Placement::Raise => {
+                // Even unchanged bounds and WS_EX_TOPMOST do not guarantee
+                // composition after a taskbar refresh or Show Desktop. Leave
+                // WebView2's size, visibility and contents alone here.
+                hwnd.SetWindowPos(
+                    win::HwndPlace::Place(co::HWND_PLACE::TOPMOST),
+                    win::POINT::default(),
+                    win::SIZE::default(),
+                    fixed,
+                )?;
+            }
+        }
+        self.raised = Some(at);
+        Ok(())
+    }
+}
 fn active_window(bucket: &Value, minutes: i64, at: i64) -> Option<&Value> {
     let w = ["primary", "secondary"]
         .iter()
@@ -213,7 +403,7 @@ fn meter_content(
     let reading = |minutes, range| {
         let w = active_window(b, minutes, at)?;
         let seen = w["observedAt"].as_i64().or_else(|| b["time"].as_i64())?;
-        let fit = if s.detail != Detail::Balance && at - seen < 900_000 {
+        let fit = if matches!(s.detail, Detail::Time | Detail::Rate) && at - seen < 900_000 {
             logs.estimates(b, w, account, at, Some(range))
         } else {
             None
@@ -259,7 +449,15 @@ fn values(app: &App, s: &Settings) -> Option<Value> {
             .iter()
             .find(|v| text(&v["limitId"]) == target)
             .or_else(|| buckets.first().filter(|_| s.bucket.is_empty()))?;
-        meter_content(s, b, now(), &snap.forecast, &credits.forecast)?
+        let mut body = meter_content(s, b, now(), &snap.forecast, &credits.forecast)?;
+        if s.mode == Mode::Codex
+            && s.detail == Detail::Credits
+            && b["limitId"] == "codex"
+            && !body["week"].is_null()
+        {
+            body["week"]["remainingCredits"] = json!(app.weekly.hint(&body["week"], now(), true));
+        }
+        body
     };
     content["light"] = json!(shell_light());
     Some(content)
@@ -272,18 +470,32 @@ fn meter_html() -> String {
         .replace("/*METER_JS*/", include_str!("../public/meter.js"))
 }
 
+fn window_handle(window: &Window) -> Result<win::HWND> {
+    let mut found = None;
+    win::EnumThreadWindows(win::GetCurrentThreadId(), |h| {
+        if h.ptr() as isize == window.hwnd() {
+            found = Some(h)
+        }
+        true
+    })?;
+    found.context("no taskbar window handle")
+}
+
 pub struct Meter {
     view: WebView,
     window: Window,
     native: win::HWND,
     source: Arc<App>,
     settings: Settings,
-    geometry: Arc<Mutex<Option<(Instant, Gap)>>>,
+    geometry: Arc<Mutex<Measurements>>,
     probe: thread::Thread,
     foreground: Option<usize>,
-    frame: Option<Frame>,
-    next: Instant,
-    rendered: Option<Value>,
+    follow_up: Option<Instant>,
+    next_check: Instant,
+    layer: Layer,
+    next_data: Instant,
+    content: Option<Value>,
+    repaint: Arc<AtomicBool>,
 }
 impl Meter {
     pub fn create<T>(
@@ -310,9 +522,16 @@ impl Meter {
             .with_inner_size(PhysicalSize::new(1, 1))
             .build(target)?;
         window.set_ignore_cursor_events(true)?;
+        let repaint = Arc::new(AtomicBool::new(false));
+        let page = repaint.clone();
         let view = WebViewBuilder::new()
             .with_environment(parent.environment())
             .with_html(meter_html())
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    page.store(true, Ordering::Release);
+                }
+            })
             .with_transparent(true)
             .with_focused(false)
             .with_devtools(false)
@@ -321,28 +540,28 @@ impl Meter {
             .build(&window)?;
         // Resolve the handle on this UI thread and keep it with its owning
         // window. ShowWindow(SW_SHOW) can activate even a no-activate window.
-        let mut native = None;
-        win::EnumThreadWindows(win::GetCurrentThreadId(), |h| {
-            if h.ptr() as isize == window.hwnd() {
-                native = Some(h)
-            }
-            true
-        })?;
-        let native = native.context("no taskbar window handle")?;
-        let geometry = Arc::new(Mutex::new(None));
+        let native = window_handle(&window)?;
+        let geometry = Arc::new(Mutex::new(Measurements::default()));
         let handle = Arc::downgrade(&geometry);
         // UI Automation runs on a separate COM thread. A slow shell must not
         // freeze the panel. The weak reference ends the probe on hide or quit.
         let probe = thread::Builder::new()
             .name("taskbar-position".into())
             .spawn(move || {
-                let Ok(ui) = UIAutomation::new() else { return };
+                let mut ui = None;
                 while handle.strong_count() > 0 {
-                    let found = free_space(&ui);
-                    if let Some(g) = handle.upgrade() {
-                        *g.lock().unwrap() = found.map(|gap| (Instant::now(), gap))
+                    if ui.is_none() {
+                        ui = UIAutomation::new().ok();
                     }
-                    thread::park_timeout(Duration::from_secs(2));
+                    let Some(ui) = ui.as_ref() else {
+                        thread::park_timeout(PROBE_INTERVAL);
+                        continue;
+                    };
+                    let found = free_space(ui);
+                    let Some(g) = handle.upgrade() else { break };
+                    let delay = g.lock().unwrap().record(Instant::now(), found);
+                    drop(g);
+                    thread::park_timeout(delay);
                 }
             })?;
         Ok(Self {
@@ -354,103 +573,290 @@ impl Meter {
             geometry,
             probe: probe.thread().clone(),
             foreground: None,
-            frame: None,
-            next: Instant::now(),
-            rendered: None,
+            follow_up: None,
+            next_check: Instant::now(),
+            layer: Layer::default(),
+            next_data: Instant::now(),
+            content: None,
+            repaint,
         })
     }
     pub fn update(&mut self, source: Arc<App>, settings: Settings) {
         if self.settings != settings {
             self.settings = settings;
             self.source = source;
-            self.next = Instant::now();
-            self.tick();
+            self.next_data = Instant::now();
+            self.next_check = self.next_data;
+            self.tick(false);
         }
     }
-    pub fn tick(&mut self) {
-        // Switching apps can change both the Start button position and the
-        // stacking order. Request a fresh measurement, without taking focus.
-        let front = win::HWND::GetForegroundWindow().map(|w| w.ptr() as usize);
-        if front != self.foreground {
-            self.foreground = front;
-            self.probe.unpark();
-            if self.frame.is_some() {
-                self.next = Instant::now() + Duration::from_millis(180);
-            }
+    pub fn poll(&mut self) -> Instant {
+        let at = Instant::now();
+        let visible = self.layer.frame.is_some() && self.layer.blocked.is_none();
+        let covered = visible
+            && self
+                .geometry
+                .lock()
+                .unwrap()
+                .valid
+                .is_some_and(|(_, g)| covered_by(&self.native, g.tray));
+        if covered || at >= self.next_check {
+            self.tick(covered);
         }
-        if Instant::now() < self.next {
+        if self.layer.frame.is_some() && self.layer.blocked.is_none() {
+            self.next_check.min(Instant::now() + ORDER_CHECK)
+        } else {
+            self.next_check
+        }
+    }
+    fn tick(&mut self, covered: bool) {
+        let at = Instant::now();
+        self.next_check = at + METER_TICK;
+        let front = win::HWND::GetForegroundWindow().map(|w| w.ptr() as usize);
+        let switched = front != self.foreground;
+        let confirm = self.follow_up.is_some_and(|due| at >= due);
+        if switched || confirm {
+            self.foreground = front;
+            // Measure once now and again after the shell's layout animation.
+            // A second switch never postpones the first repair.
+            self.follow_up = switched.then_some(at + METER_TICK * 2);
+            self.probe.unpark();
+        }
+
+        if self.layer.frame.is_some() && !self.native.IsWindowVisible() {
+            self.layer = Layer::default();
+        }
+        let placement = self.geometry.lock().unwrap().placement(
+            at,
+            self.window.scale_factor(),
+            self.layer.frame,
+        );
+        if at >= self.next_data {
+            if placement.is_some() {
+                self.source.visible.store(now(), Ordering::Relaxed);
+            }
+            let current = values(&self.source, &self.settings);
+            if self.content != current {
+                self.content = current;
+                self.repaint.store(true, Ordering::Release);
+            }
+            self.next_data =
+                at + Duration::from_millis(if self.content.is_some() { 1500 } else { 500 });
+        }
+
+        let target = placement.and_then(|(g, f)| {
+            self.content.as_ref()?;
+            Some((f, g.exposure(f, &self.native)))
+        });
+        let action = self.layer.plan(at, target, covered || switched || confirm);
+        if self.layer.apply(&self.native, at, action).is_err() {
             return;
         }
-        self.next =
-            Instant::now() + Duration::from_millis(if self.frame.is_none() { 500 } else { 1500 });
-        let gap = self
-            .geometry
-            .lock()
-            .unwrap()
-            .filter(|(t, _)| t.elapsed() < Duration::from_secs(6));
-        let slot = gap.and_then(|(_, g)| {
-            // Continue checking for the first observation while minimized.
-            self.source.visible.store(now(), Ordering::Relaxed);
-            let content = values(&self.source, &self.settings)?;
-            Some((
-                g.place(self.window.scale_factor(), 256.)?,
-                g.tray_above,
-                content,
-            ))
-        });
-        let frame = slot.as_ref().map(|s| s.0);
-        if let Some((f, covered, v)) = slot {
-            if self.rendered.as_ref() != Some(&v) || self.frame != frame {
-                let sent = self
-                    .view
-                    .evaluate_script(&format!("window.paintLimits?.({v})"))
-                    .is_ok();
-                self.rendered = (sent && self.frame.is_some()).then_some(v);
-            }
-            if (self.frame != frame || covered)
-                && self
-                    .native
-                    .SetWindowPos(
-                        win::HwndPlace::Place(co::HWND_PLACE::TOPMOST),
-                        win::POINT::with(f.x, f.y),
-                        win::SIZE::with(f.w as i32, f.h as i32),
-                        co::SWP::SHOWWINDOW | co::SWP::NOACTIVATE | co::SWP::NOOWNERZORDER,
-                    )
-                    .is_err()
-            {
-                return;
-            }
-        } else if self.frame.is_some() {
-            if self
-                .native
-                .SetWindowPos(
-                    win::HwndPlace::None,
-                    win::POINT::default(),
-                    win::SIZE::default(),
-                    co::SWP::HIDEWINDOW
-                        | co::SWP::NOACTIVATE
-                        | co::SWP::NOMOVE
-                        | co::SWP::NOSIZE
-                        | co::SWP::NOZORDER,
-                )
+        if self.layer.frame.is_some()
+            && let Some(v) = &self.content
+            && self.repaint.swap(false, Ordering::AcqRel)
+            && self
+                .view
+                .evaluate_script(&format!("window.paintLimits?.({v})"))
                 .is_err()
-            {
-                return;
-            }
-            self.rendered = None;
-            let _ = self.view.evaluate_script("window.paintLimits?.(null)");
+        {
+            self.repaint.store(true, Ordering::Release);
         }
-        self.frame = frame;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_gap() -> Gap {
+        Gap {
+            tray: 1,
+            bounds: [0, 896, 1600, 944],
+            left: 128,
+            right: 500,
+            top: 896,
+            bottom: 944,
+        }
+    }
+
+    #[test]
+    fn missed_measurements_retry_briefly_but_expired_or_invalid_space_hides() {
+        let t = Instant::now();
+        let mut state = Measurements::default();
+        let g = test_gap();
+        state.record(t, Ok(Some(g)));
+        let miss = t + PROBE_INTERVAL;
+        assert_eq!(
+            state.record(miss, Err(anyhow::anyhow!("busy"))),
+            PROBE_RETRY
+        );
+        let f = g.place(1., 256.).unwrap();
+        assert_eq!(
+            state.placement(miss + PROBE_RETRY, 1., Some(f)),
+            Some((g, f))
+        );
+        state.record(miss + PROBE_RETRY, Err(anyhow::anyhow!("busy")));
+        assert_eq!(state.placement(miss + MISS_GRACE, 1., Some(f)), None);
+        let next = miss + MISS_GRACE;
+        state.record(next, Ok(Some(g)));
+        assert_eq!(state.placement(next + PROBE_TIMEOUT, 1., None), None);
+        state.record(next + PROBE_TIMEOUT, Ok(None));
+        assert_eq!(state.placement(next + PROBE_TIMEOUT, 1., Some(f)), None);
+    }
+
+    #[test]
+    fn stalled_shell_measurement_can_only_keep_an_existing_unchanged_frame() {
+        let mut state = Measurements::default();
+        let g = test_gap();
+        let f = g.place(1., 256.).unwrap();
+        let t = Instant::now();
+        state.record(t, Ok(Some(g)));
+        let wait = t + Duration::from_secs(60);
+        assert_eq!(state.placement(wait, 1., Some(f)), Some((g, f)));
+        assert_eq!(state.placement(wait, 1., None), None);
+        assert_eq!(state.placement(wait, 1.25, Some(f)), None);
+        state.record(wait, Ok(None));
+        assert_eq!(state.placement(wait, 1., Some(f)), None);
+    }
+
+    #[test]
+    fn switching_and_periodic_repairs_only_restore_stacking() {
+        let at = Instant::now();
+        let f = test_gap().place(1., 256.).unwrap();
+        let mut layer = Layer {
+            frame: Some(f),
+            raised: Some(at),
+            blocked: None,
+        };
+        let available = Some((f, Exposure::Clear));
+        assert_eq!(
+            layer.plan(at + METER_TICK, available, false),
+            Placement::Idle
+        );
+        assert_eq!(
+            layer.plan(at + METER_TICK, available, true),
+            Placement::Raise
+        );
+        assert_eq!(
+            layer.plan(at + STACK_INTERVAL, available, false),
+            Placement::Raise
+        );
+        let moved = Frame { x: f.x + 40, ..f };
+        assert_eq!(
+            layer.plan(at, Some((moved, Exposure::Clear)), false),
+            Placement::Place(moved)
+        );
+        assert_eq!(layer.plan(at, None, true), Placement::Hide);
+        assert_eq!(
+            layer.plan(at, Some((f, Exposure::Gone)), true),
+            Placement::Hide
+        );
+        assert_eq!(Layer::default().plan(at, None, true), Placement::Idle);
+    }
+
+    #[test]
+    fn never_raise_over_foreign_surfaces_and_keep_the_first_miss_deadline() {
+        let t = Instant::now();
+        let f = test_gap().place(1., 256.).unwrap();
+        let mut layer = Layer {
+            frame: Some(f),
+            raised: Some(t),
+            blocked: None,
+        };
+        let blocked = Some((f, Exposure::Obscured));
+        assert_eq!(layer.plan(t, blocked, true), Placement::Idle);
+        assert_eq!(
+            layer.plan(t + METER_TICK, Some((f, Exposure::Clear)), false),
+            Placement::Raise
+        );
+        let later = t + STACK_INTERVAL;
+        assert_eq!(layer.plan(later, blocked, true), Placement::Idle);
+        assert_eq!(
+            layer.plan(later + METER_TICK, blocked, true),
+            Placement::Idle
+        );
+        assert_eq!(
+            layer.plan(later + METER_TICK * 2, blocked, true),
+            Placement::Hide
+        );
+        assert_eq!(
+            layer.plan(later + METER_TICK * 3, Some((f, Exposure::Clear)), false),
+            Placement::Raise
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn native_reordering_recovers_without_resizing_or_activating() {
+        use tao::{event_loop::EventLoopBuilder, platform::windows::EventLoopBuilderExtWindows};
+        let events = EventLoopBuilder::new().with_any_thread(true).build();
+        let make = || {
+            WindowBuilder::new()
+                .with_visible(false)
+                .with_focusable(false)
+                .with_focused(false)
+                .with_resizable(false)
+                .with_decorations(false)
+                .with_skip_taskbar(true)
+                .with_always_on_top(true)
+                .build(&events)
+                .unwrap()
+        };
+        let (meter, other) = (make(), make());
+        let (hwnd, cover) = (
+            window_handle(&meter).unwrap(),
+            window_handle(&other).unwrap(),
+        );
+        let first = || {
+            let mut result = None;
+            let _ = win::EnumWindows(|h| {
+                if h.ptr() == hwnd.ptr() || h.ptr() == cover.ptr() {
+                    result = Some(h.ptr() == hwnd.ptr());
+                    return false;
+                }
+                true
+            });
+            result.unwrap()
+        };
+        let mut layer = Layer::default();
+        let mut blocker = Layer::default();
+        let f = Frame {
+            x: -30000,
+            y: -30000,
+            w: 160,
+            h: 40,
+        };
+        let t = Instant::now();
+        layer.apply(&hwnd, t, Placement::Place(f)).unwrap();
+        let rect = hwnd.GetWindowRect().unwrap();
+        for i in 1..=25 {
+            let now = t + ORDER_CHECK * i;
+            blocker.apply(&cover, now, Placement::Place(f)).unwrap();
+            assert!(!first());
+            let covered = covered_by(&hwnd, cover.ptr() as isize);
+            assert!(covered);
+            let action = layer.plan(now, Some((f, Exposure::Clear)), covered);
+            assert_eq!(action, Placement::Raise);
+            layer.apply(&hwnd, now, action).unwrap();
+            assert!(first());
+            assert!(!covered_by(&hwnd, cover.ptr() as isize));
+            assert!(hwnd.GetWindowRect().unwrap() == rect);
+            assert!(hwnd.IsWindowVisible());
+            assert!(
+                win::HWND::GetForegroundWindow()
+                    .is_none_or(|w| w.ptr() != hwnd.ptr() && w.ptr() != cover.ptr())
+            );
+        }
+        layer.apply(&hwnd, Instant::now(), Placement::Hide).unwrap();
+        assert!(!hwnd.IsWindowVisible());
+    }
+
     #[test]
     fn weather_gap_respects_dpi_and_never_covers_the_start_button() {
         let gap = Gap {
-            tray_above: false,
+            tray: 1,
+            bounds: [0, 1516, 2560, 1600],
             left: 277,
             right: 737,
             top: 1516,

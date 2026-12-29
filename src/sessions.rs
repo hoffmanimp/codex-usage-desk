@@ -275,7 +275,7 @@ impl Selection<'_> {
                 invalid += 1;
                 continue;
             }
-            let amount = row
+            let mut amount = row
                 .get::<_, Option<f64>>(1)?
                 .filter(|v| v.is_finite() && *v >= 0.);
             let mut charge = match row.get_ref(2)?.as_str_or_null()? {
@@ -290,6 +290,11 @@ impl Selection<'_> {
             };
             if charge.is_object() {
                 charge["amount"] = json!(amount);
+                // A query can race the initial ledger upgrade.
+                if charge["source"] != "agent" && charge["basis"] != "base" {
+                    crate::pricing::normalize_base(&mut charge, versions);
+                    amount = charge["amount"].as_f64();
+                }
             }
             limits.screen(&mut r);
             let assumed = charge["assumedTier"] == true;

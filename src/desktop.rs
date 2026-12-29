@@ -186,6 +186,7 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
     let _ = webview.focus();
     let mut next = Instant::now();
     let mut meter: Option<Meter> = None;
+    let mut next_meter = next;
     events.run_return(|event, target, flow| {
         match event {
             Event::WindowEvent {
@@ -201,6 +202,7 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
                 return;
             }
             Event::UserEvent(WindowAction::Meter(settings)) => {
+                next_meter = Instant::now();
                 app.credits
                     .lock()
                     .unwrap()
@@ -235,12 +237,16 @@ fn run_window(app: Arc<App>, signal: PathBuf) -> Result<()> {
                 window.set_focus();
                 let _ = webview.focus();
             }
-            if let Some(m) = &mut meter {
-                m.tick();
-            }
             next = Instant::now() + TICK;
         }
-        *flow = ControlFlow::WaitUntil(next);
+        let mut wake = next;
+        if let Some(m) = &mut meter {
+            if Instant::now() >= next_meter {
+                next_meter = m.poll();
+            }
+            wake = wake.min(next_meter);
+        }
+        *flow = ControlFlow::WaitUntil(wake);
     });
     // WebView2 must release its controller before its parent window is destroyed.
     drop(meter);

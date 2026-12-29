@@ -124,6 +124,32 @@ pub struct Samples {
     groups: HashMap<(String, String), [std::collections::VecDeque<f64>; 2]>,
     pub through: i64,
 }
+
+// Some Codex builds timestamp only the final delivery burst. Test the
+// individual clocks *before* admitting rates to the model/tier baseline.
+// A whole run of batched responses must not train the filter to accept itself.
+fn invalid_clocks(r: &Record) -> [bool; 2] {
+    let out = r.output as f64;
+    let duration = r.duration.filter(|&v| v > 0);
+    let bad_total = r
+        .duration
+        .is_some_and(|d| d <= 0 || (d < 50 && out > d as f64));
+    let bad_stream = r.stream.is_some_and(|s| {
+        if s <= 0 {
+            return true;
+        }
+        let tail = s as f64;
+        let Some(d) = duration else {
+            return r.timing_version == 2 && s < 2500 && out > tail;
+        };
+        s>d || (bad_total && out>tail)
+            || (d as f64>16.*tail && out>tail)
+            // Inferred Codex item times are weaker evidence than explicit
+            // stream clocks. Require a short tail, delay and high rate together.
+            || (r.timing_version==2 && s<2500 && d as f64>=8.*tail && out>0.2*tail)
+    });
+    [bad_stream, bad_total]
+}
 impl Samples {
     pub fn add(&mut self, r: &Record) {
         if r.output == 0 {
@@ -133,8 +159,12 @@ impl Samples {
             .groups
             .entry((r.model.clone(), r.tier.clone()))
             .or_default();
-        for (v, ms) in group.iter_mut().zip([r.stream, r.duration]) {
-            if let Some(t) = ms.filter(|&v| v > 0) {
+        for ((v, ms), invalid) in group
+            .iter_mut()
+            .zip([r.stream, r.duration])
+            .zip(invalid_clocks(r))
+        {
+            if let Some(t) = ms.filter(|_| !invalid) {
                 if v.len() == 512 {
                     v.pop_front();
                 }
@@ -167,22 +197,9 @@ impl Limits {
             .copied()
             .unwrap_or([f64::INFINITY; 2]);
         let out = r.output as f64;
-        let bad_duration = r.duration.is_some_and(|d| {
-            d <= 0
-                || out / d as f64 > duration_limit
-                || (duration_limit.is_infinite() && d < 50 && out > d as f64)
-        });
-        let bad_stream = r.stream.is_some_and(|s| {
-            s <= 0
-                || out / s as f64 > stream_limit
-                || r.duration.filter(|&d| d > 0).is_some_and(|d| {
-                    s > d
-                        || (stream_limit.is_infinite()
-                            && s < 500
-                            && (d > 20 * s || bad_duration)
-                            && out > s as f64)
-                })
-        });
+        let [tail, total] = invalid_clocks(r);
+        let bad_duration = total || r.duration.is_some_and(|d| out / d as f64 > duration_limit);
+        let bad_stream = tail || r.stream.is_some_and(|s| out / s as f64 > stream_limit);
         if bad_duration {
             r.duration = None;
             r.timing_basis = "timing_outlier".into();
@@ -208,6 +225,8 @@ pub fn speed(records: &[Record], at: i64, seconds: i64) -> Value {
     let mut points = Vec::new();
     let mut generation = Vec::new();
     let mut timed = 0;
+    let (mut paired, mut paired_output, mut paired_stream, mut paired_elapsed) =
+        (0, 0u64, 0u64, 0u64);
     let (
         mut stream_ms,
         mut stream_tokens,
@@ -237,6 +256,12 @@ pub fn speed(records: &[Record], at: i64, seconds: i64) -> Value {
                 stream_tokens += r.output;
             }
             if let Some(ms) = r.duration.filter(|&d| d > 0) {
+                if let Some(stream) = r.stream.filter(|&s| s > 0 && s <= ms) {
+                    paired += 1;
+                    paired_output += r.output;
+                    paired_stream += stream as u64;
+                    paired_elapsed += ms as u64;
+                }
                 timed += 1;
                 total_ms += ms as u64;
                 total_tokens += r.output;
@@ -246,7 +271,9 @@ pub fn speed(records: &[Record], at: i64, seconds: i64) -> Value {
     }
     generation.sort_unstable_by(f64::total_cmp);
     json!({"seconds":seconds,"count":points.len(),"timedCount":timed,"streamCount":generation.len(),"outlierCount":excluded,
-        "effective":ratio(total_tokens,total_ms).map(|v|v*1000.0),"generation":ratio(stream_tokens,stream_ms).map(|v|v*1000.0),
+        "pairedCount":paired,"overallEffective":ratio(total_tokens,total_ms).map(|v|v*1000.0),
+        "effective":ratio(paired_output,paired_elapsed).or_else(||ratio(total_tokens,total_ms)).map(|v|v*1000.0),
+        "generation":ratio(paired_output,paired_stream).or_else(||ratio(stream_tokens,stream_ms)).map(|v|v*1000.0),
         "median":generation.get(generation.len().saturating_sub(1)/2),"throughput":output as f64/seconds as f64,"tokens":output,"points":points})
 }
 
@@ -280,8 +307,17 @@ pub fn overview(
     let input = sum("inputTokens");
     let cached = sum("cacheReadTokens");
     let written = sum("cacheCreationTokens");
+    let amount: Option<f64> = prices
+        .iter()
+        .filter_map(|v| v["amount"].as_f64())
+        .reduce(|a, b| a + b);
+    let cached_amount: Option<f64> = prices
+        .iter()
+        .filter(|v| v["priced"].as_u64().unwrap_or_default() > 0)
+        .map(|v| v["cachedAmount"].as_f64())
+        .sum();
     let total = json!({"input":input,"cached":cached,"written":written,"output":sum("outputTokens"),"reasoning":sum("reasoningOutputTokens"),
-        "tokens":sum("totalTokens"),"cost":daily.iter().filter_map(|d|d["costUSD"].as_f64()).sum::<f64>(),"cacheRate":ratio(cached,input+cached+written)});
+        "tokens":sum("totalTokens"),"cost":amount,"cacheRate":ratio(cached,input+cached+written)});
     let mut models: Vec<Value> = Vec::new();
     for d in &daily {
         if let Some(items) = d["models"].as_object() {
@@ -324,5 +360,5 @@ pub fn overview(
     json!({"history":{"days":days,"from":from,"through":through,"available":!snapshot.is_null()&&covered,
         "incomplete":incomplete||(!snapshot.is_null()&&!covered),"total":total,"daily":daily,"models":models},
         "versionedCost":{"daily":prices,"priced":priced,"records":records,"unpriced":records.saturating_sub(priced),
-        "amount":(priced>0).then(||prices.iter().filter_map(|v|v["amount"].as_f64()).sum::<f64>()),"assumed":sum_price("assumed"),"pending":pending}})
+        "amount":amount,"cachedAmount":(priced>0).then_some(cached_amount),"assumed":sum_price("assumed"),"pending":pending}})
 }

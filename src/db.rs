@@ -49,9 +49,36 @@ pub fn insert(db: &Connection, r: &Record, versions: &Versions) -> Result<bool> 
     }
     Ok(added > 0)
 }
+// Only the Codex collector calls this. Upgrade the derived costs in a
+// transaction, without changing response records, price versions or usage.
+pub fn normalize_codex_costs(db: &Connection, versions: &Versions) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    {
+        let mut read = tx.prepare(
+            "SELECT rowid,data FROM charges WHERE json_valid(data)
+            AND json_extract(data,'$.source') IS NOT 'agent'
+            AND json_extract(data,'$.basis') IS NOT 'base'
+            AND (amount IS NOT NULL OR json_extract(data,'$.basis')='base_pending')
+            ORDER BY rowid",
+        )?;
+        let mut update = tx.prepare("UPDATE charges SET amount=?1,data=?2 WHERE rowid=?3")?;
+        let mut rows = read.query([])?;
+        while let Some(row) = rows.next()? {
+            let raw = row.get_ref(1)?.as_str()?;
+            let mut c: Value = serde_json::from_str(raw)?;
+            pricing::normalize_base(&mut c, versions);
+            let data = c.to_string();
+            if data != raw {
+                update.execute(params![c["amount"].as_f64(), data, row.get::<_, i64>(0)?])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
 pub fn backfill(db: &Connection, versions: &Versions) -> Result<()> {
     // Only absent or unpriced records are eligible. Never replace a frozen price.
-    let mut stmt=db.prepare("SELECT r.data FROM responses r LEFT JOIN charges c ON c.id=r.id WHERE c.id IS NULL OR c.amount IS NULL")?;
+    let mut stmt=db.prepare("SELECT r.data FROM responses r LEFT JOIN charges c ON c.id=r.id WHERE c.id IS NULL OR (c.amount IS NULL AND json_extract(c.data,'$.basis') IS NOT 'base_pending')")?;
     let candidates = stmt
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -334,9 +361,13 @@ pub fn daily_prices(db: &Connection) -> Result<Vec<Value>> {
 }
 pub fn prices_since(db: &Connection, from: i64) -> Result<Vec<Value>> {
     let mut q=db.prepare("SELECT strftime('%Y-%m-%d',at/1000,'unixepoch','+8 hours'),count(*),count(amount),sum(amount),
-        sum(CASE WHEN json_extract(data,'$.assumedTier')=1 THEN 1 ELSE 0 END) FROM charges WHERE at>=? GROUP BY 1 ORDER BY 1")?;
+        sum(CASE WHEN json_extract(data,'$.assumedTier')=1 THEN 1 ELSE 0 END),
+        CASE WHEN count(json_extract(data,'$.cachedAmount'))=count(amount)
+             THEN sum(json_extract(data,'$.cachedAmount')) END
+        FROM charges WHERE at>=? GROUP BY 1 ORDER BY 1")?;
     let rows=q.query_map([from],|r|Ok(json!({"date":r.get::<_,String>(0)?,"records":r.get::<_,u64>(1)?,
-        "priced":r.get::<_,u64>(2)?,"amount":r.get::<_,Option<f64>>(3)?,"assumed":r.get::<_,u64>(4)?})))?;
+        "priced":r.get::<_,u64>(2)?,"amount":r.get::<_,Option<f64>>(3)?,"assumed":r.get::<_,u64>(4)?,
+        "cachedAmount":r.get::<_,Option<f64>>(5)?})))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

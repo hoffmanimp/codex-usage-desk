@@ -270,7 +270,22 @@ impl Prices {
         let p = dir.join("pricing");
         fs::create_dir_all(p.join("versions"))?;
         fs::create_dir_all(p.join("sources"))?;
+        if let Some((state, versions)) = Self::history(dir)? {
+            self.state = state;
+            self.versions = versions;
+        }
+        let legacy = p.join("legacy-history.json");
+        if !legacy.exists() && dir.join("history.json").exists() {
+            save(&legacy, &fs::read(dir.join("history.json"))?)?;
+        }
+        Ok(())
+    }
+    // Offline replay must validate the same price snapshots without creating
+    // any directories or migrating legacy state.
+    pub fn history(dir: &Path) -> Result<Option<(Value, Versions)>> {
+        let p = dir.join("pricing");
         if p.join("state.json").exists() {
+            let mut versions = Vec::new();
             let state = read_json(&p.join("state.json"))?;
             ensure!(state["schema"] == 1, "invalid schema");
             let id = Regex::new(r"^\d+-[0-9a-f]{16}$")?;
@@ -287,15 +302,11 @@ impl Prices {
                         && digest(serde_json::to_vec(&data)?) == text(&m["digest"]),
                     "invalid price checksum"
                 );
-                self.versions.push(Arc::new(v));
+                versions.push(Arc::new(v));
             }
-            self.state = state;
+            return Ok(Some((state, versions)));
         }
-        let legacy = p.join("legacy-history.json");
-        if !legacy.exists() && dir.join("history.json").exists() {
-            save(&legacy, &fs::read(dir.join("history.json"))?)?;
-        }
-        Ok(())
+        Ok(None)
     }
     pub fn status(&self) -> Value {
         let s = &self.state;
@@ -432,8 +443,10 @@ impl Prices {
     }
 }
 
-fn parts(usage: &Value, rates: &Value, long: bool) -> Result<Vec<Value>, &'static str> {
-    let ctx = if long { "long" } else { "short" };
+// One reference basis for Codex, independent of prompt length. Keep the
+// version, tier and write retention that applied to the original request.
+fn parts(usage: &Value, rates: &Value) -> Result<Vec<Value>, &'static str> {
+    let ctx = "short";
     let row = &rates[ctx];
     let get = |k: &str| usage[k].as_u64().ok_or("invalid_usage");
     let (input, cached, output) = (get("input")?, get("cached")?, get("output")?);
@@ -472,6 +485,13 @@ fn parts(usage: &Value, rates: &Value, long: bool) -> Result<Vec<Value>, &'stati
     }
     Ok(result)
 }
+fn base_total(details: &[Value]) -> f64 {
+    details
+        .iter()
+        .map(|p| p["tokens"].as_u64().unwrap_or(0) as f64 * p["rate"].as_f64().unwrap_or(0.))
+        .sum::<f64>()
+        / 1e6
+}
 pub fn quote(r: &Record, versions: &Versions) -> Value {
     let at = r.requested_at.unwrap_or(r.at);
     let version = versions
@@ -497,13 +517,10 @@ pub fn quote(r: &Record, versions: &Versions) -> Value {
         };
         let rates = model.get(tier).ok_or("tier_not_listed")?;
         let long = r.input > rates["threshold"].as_u64().unwrap_or(272000);
-        let details = parts(&usage, rates, long)?;
-        let raw = details
-            .iter()
-            .map(|p| p["tokens"].as_u64().unwrap_or(0) as f64 * p["rate"].as_f64().unwrap_or(0.))
-            .sum::<f64>();
+        // Length is a descriptive flag only. It never selects another price.
+        let details = parts(&usage, rates)?;
         Ok(
-            json!({"amount":raw/1e6,"assumedTier":assumed,"tier":tier,"long":long,"effectiveDateUnconfirmed":true}),
+            json!({"basis":"base","amount":base_total(&details),"cachedAmount":details[1]["amount"],"assumedTier":assumed,"tier":tier,"long":long,"effectiveDateUnconfirmed":true}),
         )
     })();
     match result {
@@ -515,6 +532,47 @@ pub fn quote(r: &Record, versions: &Versions) -> Value {
     }
     c
 }
+// Also used by read-only replays before a desktop upgrade. A missing
+// version must never turn a legacy surcharge into a subscription estimate.
+pub fn normalize_base(c: &mut Value, versions: &Versions) {
+    if c["basis"] == "base"
+        || c["source"] == "agent"
+        || (!c["amount"].is_number() && c["basis"] != "base_pending")
+    {
+        return;
+    }
+    let details = charge_basis(c, versions)
+        .ok_or("breakdown_version_missing")
+        .and_then(|(_, rates, usage)| parts(&usage, rates));
+    match details {
+        Ok(items) => {
+            if c["long"] != false || c["amount"].is_null() {
+                c["amount"] = json!(base_total(&items));
+            }
+            c["basis"] = json!("base");
+            c["cachedAmount"] = items[1]["amount"].clone();
+            c["reason"] = Value::Null;
+        }
+        Err(_) if c["long"] == false => {
+            // The stored total already used base rates.
+            c["basis"] = json!("base");
+        }
+        Err(reason) => {
+            c["amount"] = Value::Null;
+            c["basis"] = json!("base_pending");
+            c["reason"] = json!(reason);
+        }
+    }
+}
+fn charge_basis<'a>(c: &Value, versions: &'a Versions) -> Option<(&'a Value, &'a Value, Value)> {
+    let v = versions.iter().find(|v| v["id"] == c["versionId"])?;
+    let rates = &v["models"][text(&c["model"])][text(&c["tier"])];
+    let mut usage = c["usage"].clone();
+    if usage.is_object() && usage["cacheWriteTtl"].is_null() {
+        usage["cacheWriteTtl"] = c["cacheWriteTtl"].clone();
+    }
+    Some((v, rates, usage))
+}
 pub fn explain(c: &Value, versions: &Versions) -> Value {
     let unavailable =
         |reason: &str| json!({"available":false,"reason":reason,"amount":c["amount"]});
@@ -524,18 +582,13 @@ pub fn explain(c: &Value, versions: &Versions) -> Value {
     if c["source"] == "agent" {
         return unavailable("reported_cost");
     }
-    let Some(v) = versions.iter().find(|v| v["id"] == c["versionId"]) else {
+    let Some((v, rates, usage)) = charge_basis(c, versions) else {
         return unavailable("breakdown_version_missing");
     };
-    let rates = &v["models"][text(&c["model"])][text(&c["tier"])];
     if rates.is_null() || !c["long"].is_boolean() {
         return unavailable("breakdown_basis_missing");
     }
-    let mut usage = c["usage"].clone();
-    if usage.is_object() && usage["cacheWriteTtl"].is_null() {
-        usage["cacheWriteTtl"] = c["cacheWriteTtl"].clone();
-    }
-    let items = match parts(&usage, rates, c["long"] == true) {
+    let items = match parts(&usage, rates) {
         Ok(v) => v,
         Err(e) => return unavailable(e),
     };

@@ -18,9 +18,20 @@ use tokio::{
     time::timeout,
 };
 
-// A ccusage upgrade also replaces its embedded offline price catalog.
-// Keep the previous snapshot readable until the new report is complete.
 const CCUSAGE_VERSION: &str = "20.1.4";
+
+// ccusage supplies token counts. Costs always come from the same local
+// response ledger used by the hourly chart, sessions and weekly replay.
+fn tokens_only(mut snapshot: Value) -> Value {
+    if let Some(days) = snapshot["daily"].as_array_mut() {
+        for day in days {
+            if let Some(fields) = day.as_object_mut() {
+                fields.remove("costUSD");
+            }
+        }
+    }
+    snapshot
+}
 
 pub struct History {
     pub snapshot: Value,
@@ -35,6 +46,7 @@ impl History {
         let snapshot = read_json(&state.join("history.json"))
             .ok()
             .filter(|v| v["daily"].is_array())
+            .map(tokens_only)
             .unwrap_or_default();
         Self {
             completed: snapshot["capturedAt"].as_i64().unwrap_or(0),
@@ -185,7 +197,7 @@ async fn run_history(cfg: &Config, start: i64) -> Result<Value> {
     })
     .await
     .context("timeout")??;
-    let value: Value = serde_json::from_slice(&out)?;
+    let value = tokens_only(serde_json::from_slice(&out)?);
     ensure!(value["daily"].is_array(), "bad overview");
     let t = now();
     let snapshot = json!({"daily":value["daily"],"capturedAt":t,"sourceCapturedAt":start,"durationMs":t-start,

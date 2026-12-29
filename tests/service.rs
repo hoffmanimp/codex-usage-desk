@@ -425,6 +425,60 @@ fn split_lines_archives_and_checkpoints_keep_one_ledger_entry() {
 }
 
 #[test]
+fn weekly_readonly_command_and_dashboard_are_isolated() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("home/sessions");
+    fs::create_dir_all(&logs).unwrap();
+    let t = chrono::Utc::now().timestamp_millis() - 60000;
+    let data=[
+        json!({"timestamp":t,"type":"session_meta","payload":{"id":"t1","creator_account_id":"DO-NOT-EXPORT","base_instructions":"DO-NOT-EXPORT"}}),
+        json!({"timestamp":t+10,"type":"token_usage_record","payload":{"thread_id":"t1","response_id":"r1","model":"gpt-6.3-astra","service_tier":"default","usage":{"input_tokens":1000000,"cached_input_tokens":500000,"output_tokens":1000}}}),
+        json!({"timestamp":t+12,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"plus","primary":{"window_minutes":10080,"used_percent":4,"resets_at":(t+604800000)/1000}}}})
+    ].map(|v|v.to_string()).join("\n")+"\n";
+    let path = logs.join("weekly.jsonl");
+    fs::write(&path, &data).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_codex-usage-desk"))
+        .args(["--local-codex", "--dump-live-summary"])
+        .env("CODEX_HOME", dir.path().join("home"))
+        .env("CODEX_DESK_STATE", dir.path().join("state"))
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let v: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(v["current"]["credits"], 106.);
+    assert!(v["current"]["full"].is_null());
+    assert!(!v.to_string().contains("DO-NOT-EXPORT"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), data);
+    assert!(!dir.path().join("state").exists());
+    let f = Fixture::new();
+    fs::write(f.log("weekly.jsonl"), data).unwrap();
+    let base = "/api/quota/weekly";
+    let v = f.until(|_| true);
+    let call = |path: &str| {
+        f.client
+            .post(f.url(path))
+            .header("x-desk-token", v["nonce"].as_str().unwrap())
+            .send()
+            .unwrap()
+    };
+    assert_eq!(f.client.get(f.url(base)).send().unwrap().status(), 403);
+    assert_eq!(f.client.post(f.url(base)).send().unwrap().status(), 403);
+    assert_eq!(call("/api/quota/weekly?mode=agy").status(), 403);
+    assert_eq!(call("/api/quota/weekly?from=12&to=11").status(), 400);
+    let begin = Instant::now();
+    loop {
+        let status: Value = serde_json::from_slice(&call(base).bytes().unwrap()).unwrap();
+        if status["running"] == false {
+            assert_eq!(status["result"]["current"]["credits"], 106.);
+            assert!(!status.to_string().contains("DO-NOT-EXPORT"));
+            break;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(8));
+        thread::sleep(Duration::from_millis(80));
+    }
+}
+
+#[test]
 fn antigravity_deduplicates_mirrors_groups_children_and_isolates_quota() {
     let f = Fixture::new();
     let t = chrono::Utc::now().timestamp_millis() - 10_000;

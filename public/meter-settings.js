@@ -7,7 +7,7 @@ const DeskMeterSettings=(()=>{
   const valid=(list,n,fallback)=>list.includes(n)?n:fallback;
   function preferences(v) {
     return {scope:valid(['all','week','short'],v?.scope,'all'),
-      detail:valid(['time','rate','balance'],v?.detail,'time'),
+      detail:valid(['time','rate','balance','credits'],v?.detail,'time'),
       week:valid(ranges.week,v?.week,0),short:valid(ranges.short,v?.short,0)};
   }
   function resolve(prefs,week,short){
@@ -57,7 +57,7 @@ const DeskMeterSettings=(()=>{
       const select=$(k+'Row').querySelector('select'),range=settings[k+'Range'];
       const visible=scope==='all'||scope===k;
       state[k]=visible?reading(current,period[k],range,now):null;
-      $(k+'Row').hidden=detail==='balance'||!state[k];
+      $(k+'Row').hidden=detail==='balance'||detail==='credits'||!state[k];
       const active=valid(ranges[k],DeskForecast.selection(current?.limitId,period[k]),DeskForecast.defaults[period[k]]);
       select.options[0].textContent=I18n.tpl`跟随面板 · ${DeskForecast.label(active)}`;
       select.value=String(prefs[k]);
@@ -69,12 +69,14 @@ const DeskMeterSettings=(()=>{
     if(!$('meterEnabled').checked)hints.push(I18n.t('任务栏显示已关闭。'));
     if(detail==='time')hints.push(I18n.t('≈ 表示预计还能使用的时间。若预计不会提前用尽，则显示“至重置”。'));
     if(detail==='rate')hints.push(I18n.t('消耗速度按每小时占总额度的百分比显示。'));
+    if(detail==='credits')hints.push(I18n.t('根据本机记录估算周剩余点数。缺少可靠估值时只显示百分比。'));
     if(detail!=='balance')hints.push(I18n.t('观测不足或空间较窄时只显示余额。'));
     if(!persisted)hints.push(I18n.t('此次设置仅在当前窗口有效。'));
     $('meterHelp').textContent=hints.join(' ');
   }
   function init(name) {
     agent=name;
+    $('meterCredits').hidden=!DeskModes.codex;
     for(const [id,field] of [['meterScope','scope'],['meterDetail','detail']]){
       for(const b of $(id).querySelectorAll('button')){
         b.addEventListener('click',()=>save({...prefs,[field]:b.dataset.value}));

@@ -104,7 +104,7 @@
       [I18n.t('Token 总量'),compact(s.tokens),I18n.tpl`输入 ${compact(s.input)} · 输出 ${compact(s.output)}`],
       [I18n.t('缓存命中'),pct(s.cacheRate),I18n.tpl`缓存读取 ${compact(s.cached)}`],
       [I18n.t('生成速度'),tps(s.generationTps),I18n.tpl`Token/秒 · ${s.streamCount} 次有计时`],
-      [DeskModes.codex?I18n.t('API 估算费用'):I18n.t('日志估算费用'),money(s.amount),I18n.tpl`已计价 ${s.priced} / ${s.count} 次`],
+      [DeskModes.codex?I18n.t('额度折算金额'):I18n.t('日志估算费用'),money(s.amount),I18n.tpl`已计价 ${s.priced} / ${s.count} 次`],
     ].map(([label,value,sub])=>`<div class="session-stat"><span>${label}</span><strong>${value}</strong><small>${sub}</small></div>`).join('');
     $('sessionFeeCoverage').textContent=I18n.tpl`${f.decomposed} 次有费用明细${f.assumed?I18n.tpl` · ${f.assumed} 次档位假设`:''}`;
     const total=f.amount||0;
@@ -134,7 +134,7 @@
   function billRow(r) {
     const b=r.breakdown;
     if(!b?.available)return `<tr class="session-bill"><td colspan="8">${esc(reasons[b?.reason]||I18n.t('暂时没有拆解依据'))}${r.pricing?.amount!=null?I18n.tpl`；已冻结费用 ${money(r.pricing.amount)} 保留。`:''}</td></tr>`;
-    return I18n.tpl`<tr class="session-bill"><td colspan="8"><div class="bill-basis">价表记录于 ${shortTime(b.observedAt)} · 日志档位 ${esc(tierName(b.tier))} · ${b.long?I18n.t('长'):I18n.t('短')}上下文${b.assumedTier?I18n.t(' · 档位按 Standard 假设'):''}</div><div class="bill-parts">${b.parts.map(p=>`<div><span>${partNames[p.key]}</span><b>${money(p.amount)}</b><small>${p.tokens==null?I18n.t('当时未单列写入数量'):p.tokens===0&&p.rate==null?I18n.t('本次无该项计费用量'):I18n.tpl`${num(p.tokens)} × $${p.rate} / 百万 token`}</small></div>`).join('')}</div></td></tr>`;
+    return I18n.tpl`<tr class="session-bill"><td colspan="8"><div class="bill-basis">价表记录于 ${shortTime(b.observedAt)} · 日志档位 ${esc(tierName(b.tier))} · ${I18n.t('基础价')}${b.assumedTier?I18n.t(' · 档位按 Standard 假设'):''}</div><div class="bill-parts">${b.parts.map(p=>`<div><span>${partNames[p.key]}</span><b>${money(p.amount)}</b><small>${p.tokens==null?I18n.t('当时未单列写入数量'):p.tokens===0&&p.rate==null?I18n.t('本次无该项计费用量'):I18n.tpl`${num(p.tokens)} × $${p.rate} / 百万 token`}</small></div>`).join('')}</div></td></tr>`;
   }
   function renderResponses() {
     if(!detail)return;

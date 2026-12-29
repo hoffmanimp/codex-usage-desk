@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title data-i18n="Codex 用量工作台">Codex 用量工作台</title><meta name="description" content="本地查看 Codex token、缓存、费用估算与模型输出速度。" data-i18n-content="本地查看 Codex token、缓存、费用估算与模型输出速度。">
-  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/modes.js" defer></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><link rel="stylesheet" href="/clarity.css"><link rel="stylesheet" href="/meter.css"><script src="/projection.js" defer></script><script src="/meter.js" defer></script><script src="/meter-settings.js" defer></script><script src="/forecast.js" defer></script><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/series.js" defer></script><script src="/updates.js" defer></script><script src="/app.js" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=lunar-1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/appearance.css"><link rel="stylesheet" href="/sessions.css"><script src="/locales/en.js"></script><script src="/i18n.js"></script><script src="/appearance.js"></script><script src="/modes.js" defer></script><script src="/navigation.js" defer></script><script src="/requests.js" defer></script><script src="/meaning.js" defer></script><script src="/sessions.js" defer></script><link rel="stylesheet" href="/quota.css"><link rel="stylesheet" href="/clarity.css"><link rel="stylesheet" href="/meter.css"><script src="/projection.js" defer></script><script src="/meter.js" defer></script><script src="/meter-settings.js" defer></script><script src="/forecast.js" defer></script><script src="/quota.js" defer></script><script src="/reset-credits.js" defer></script><script src="/series.js" defer></script><script src="/updates.js" defer></script><link rel="stylesheet" href="/weekly.css"><script src="/weekly.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body>
 
@@ -136,11 +136,61 @@
       <div class="metric-meta" id="reasoningMeta">—</div>
     </article>
     <article class="metric-card cost-card">
-      <div class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v12m3-9.7C13.4 7 9 7 9 10c0 2.7 6 1.4 6 4s-4.2 2.8-6.3 1.3"/></svg><span data-i18n="API 估算费用">API 估算费用</span><button class="meaning-button" data-meaning="cost" aria-label="费用估算口径说明" data-i18n-aria-label="费用估算口径说明">?</button></div>
+      <div class="metric-label"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v12m3-9.7C13.4 7 9 7 9 10c0 2.7 6 1.4 6 4s-4.2 2.8-6.3 1.3"/></svg><span data-i18n="额度折算金额">额度折算金额</span><button class="meaning-button" data-meaning="cost" aria-label="费用估算口径说明" data-i18n-aria-label="费用估算口径说明">?</button></div>
       <div class="metric-value" id="cost">—</div>
       <div class="metric-meta"><span id="versionCostCoverage">—</span><span class="estimate-tag" id="costCoverageBadge">USD</span></div>
     </article>
   </section>
+  <details class="panel week-panel" id="weeklyPanel" hidden>
+    <summary class="week-overview" id="weeklySummary">
+      <span class="week-stat week-total">
+        <span class="week-label"><span data-i18n="本周期额度总量">本周期额度总量</span><span class="week-basis" data-i18n="基础费用">基础费用</span></span>
+        <strong id="weeklyTotal">—</strong>
+      </span>
+      <span class="week-stat">
+        <span class="week-label" id="weeklyUsedLabel" data-i18n="本机已用">本机已用</span>
+        <strong id="weeklyUsed">—</strong>
+      </span>
+      <span class="week-stat week-remaining">
+        <span class="week-label" data-i18n="估算剩余">估算剩余</span>
+        <strong id="weeklyLeft">—</strong>
+      </span>
+      <span class="week-observation">
+        <svg class="week-gauge" aria-hidden="true" viewBox="0 0 40 40">
+          <circle cx="20" cy="20" r="17"/>
+          <circle cx="20" cy="20" r="17" pathLength="100" stroke-dasharray="0 100" id="weeklyGauge"/>
+        </svg>
+        <span><strong id="weeklyProgress"></strong><span id="weeklyDates"></span></span>
+      </span>
+      <span class="week-toggle"><span data-i18n="详情">详情</span><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+    </summary>
+    <div id="weeklyDetails">
+      <div class="week-tools">
+        <span id="weeklyScope"></span>
+        <div class="segmented compact" role="group" aria-label="显示单位" data-i18n-aria-label="显示单位">
+          <button type="button" id="weeklyC" aria-pressed="false" data-i18n="点数">点数</button>
+          <button type="button" id="weeklyUSD" aria-pressed="true" data-i18n="基础价美元">基础价美元</button>
+        </div>
+      </div>
+      <div id="weeklyStatus" role="status"></div>
+      <div id="weeklyContent"></div>
+      <details id="weeklyCalibration">
+        <summary data-i18n="用纯 Codex 时段校准">用纯 Codex 时段校准</summary>
+        <p data-i18n="仅选已结束、只在本机使用 Codex 的时段，至少需要 5 次可比较的单档变化。校准只在本次运行中生效。">仅选已结束、只在本机使用 Codex 的时段，至少需要 5 次可比较的单档变化。校准只在本次运行中生效。</p>
+        <form id="weeklyForm">
+          <label><span data-i18n="起点">起点</span><input type="datetime-local" required id="weeklyFrom"></label>
+          <label><span data-i18n="终点">终点</span><input type="datetime-local" required id="weeklyTo"></label>
+          <button type="submit" class="week-apply" data-i18n="应用校准">应用校准</button>
+          <button type="button" class="text-button" id="weeklyClear" data-i18n="恢复自动">恢复自动</button>
+        </form>
+        <p id="weeklyNote" role="status"></p>
+      </details>
+      <div class="week-foot">
+        <span data-i18n="回放近 30 天的本机记录。Chat、Work 或其他设备的消耗可能使估值偏低。">回放近 30 天的本机记录。Chat、Work 或其他设备的消耗可能使估值偏低。</span>
+        <button type="button" id="weeklyReload" class="text-button" data-i18n="重新读取">重新读取</button>
+      </div>
+    </div>
+  </details>
   <div class="history-grid">
     <section class="panel history-panel"><div class="panel-heading"><div><h2 id="historyTitle"><span data-i18n="每日 Token 用量">每日 Token 用量</span></h2><p id="historyRange"><span data-i18n="历史账本快照">历史账本快照</span></p></div><div class="segmented compact" id="chartModes" aria-label="趋势指标" data-i18n-aria-label="趋势指标"><button data-chart="tokens" class="selected" aria-pressed="true">Token</button><button data-chart="cost" aria-pressed="false"><span data-i18n="估算费用">估算费用</span></button></div></div><div id="historyChart" class="history-chart" tabindex="0" aria-label="用量柱状图" data-i18n-aria-label="用量柱状图"></div><div class="chart-footer"><div class="legend" id="historyLegend" role="group" aria-label="选择图表显示的用量" data-i18n-aria-label="选择图表显示的用量"><button type="button" data-component="cached" aria-pressed="true"><i class="legend-dot cached"></i><span data-i18n="缓存读取">缓存读取</span></button><button type="button" data-component="fresh" aria-pressed="true"><i class="legend-dot fresh"></i><span data-i18n="未命中输入">未命中输入</span></button><button type="button" data-component="output" aria-pressed="true"><i class="legend-dot purple-dot"></i><span data-i18n="输出">输出</span></button></div></div></section>
 
@@ -181,7 +231,7 @@
     </div>
   </div>
   <section class="panel pricing-panel" aria-label="官方价格同步" data-i18n-aria-label="官方价格同步">
-    <div class="pricing-heading"><div class="pricing-title"><h2><span data-i18n="计价依据 · 官方 API 单价 ">计价依据 · 官方 API 单价 </span><span id="pricingBadge" class="estimate-tag"><span data-i18n="准备缓存">准备缓存</span></span></h2><span id="priceChecked" class="pricing-last">—</span></div><div class="pricing-actions"><button class="button secondary" id="priceHistoryBtn"><span data-i18n="价格历史">价格历史</span></button><button class="button secondary" id="priceCheckBtn"><span data-i18n="检查价格 ↻">检查价格 ↻</span></button></div></div>
+    <div class="pricing-heading"><div class="pricing-title"><h2><span data-i18n="折算依据 · 模型基础价 ">折算依据 · 模型基础价 </span><span id="pricingBadge" class="estimate-tag"><span data-i18n="准备缓存">准备缓存</span></span></h2><span id="priceChecked" class="pricing-last">—</span></div><div class="pricing-actions"><button class="button secondary" id="priceHistoryBtn"><span data-i18n="价格历史">价格历史</span></button><button class="button secondary" id="priceCheckBtn"><span data-i18n="检查价格 ↻">检查价格 ↻</span></button></div></div>
     <div class="pricing-message warning" id="priceMessage" role="status" hidden></div>
   </section>
 
@@ -225,7 +275,7 @@
     </table>
   </div>
 </dialog>
-<dialog id="priceDialog" aria-labelledby="priceDialogTitle"><div class="dialog-head"><h2 id="priceDialogTitle"><span data-i18n="历史价格版本">历史价格版本</span></h2><button class="icon-button" id="closePriceDialog" aria-label="关闭价格历史" data-i18n-aria-label="关闭价格历史">×</button></div><div class="dialog-content"><label for="priceVersionSelect"><span data-i18n="选择版本">选择版本</span></label><select id="priceVersionSelect"></select><div id="priceVersionInfo" class="pricing-message"></div><div class="pricing-filters"><input id="priceModelSearch" type="search" placeholder="筛选模型，如 63a" aria-label="筛选价表模型" data-i18n-placeholder="筛选模型，如 63a" data-i18n-aria-label="筛选价表模型"><label><input id="priceLongContext" type="checkbox"><span data-i18n=" 长上下文价格"> 长上下文价格</span></label></div><div class="price-rates-scroll" id="priceRates"></div><p id="priceChanges" class="pricing-message"></p><div class="pricing-details"><span id="priceNext"></span><span id="priceVersion"></span><a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noreferrer"><span data-i18n="官方价表 ↗">官方价表 ↗</span></a><a href="https://developers.openai.com/api/docs/deprecations" target="_blank" rel="noreferrer"><span data-i18n="下架公告 ↗">下架公告 ↗</span></a></div></div></dialog>
+<dialog id="priceDialog" aria-labelledby="priceDialogTitle"><div class="dialog-head"><h2 id="priceDialogTitle"><span data-i18n="历史价格版本">历史价格版本</span></h2><button class="icon-button" id="closePriceDialog" aria-label="关闭价格历史" data-i18n-aria-label="关闭价格历史">×</button></div><div class="dialog-content"><label for="priceVersionSelect"><span data-i18n="选择版本">选择版本</span></label><select id="priceVersionSelect"></select><div id="priceVersionInfo" class="pricing-message"></div><div class="pricing-filters"><input id="priceModelSearch" type="search" placeholder="筛选模型，如 63a" aria-label="筛选价表模型" data-i18n-placeholder="筛选模型，如 63a" data-i18n-aria-label="筛选价表模型"></div><div class="price-rates-scroll" id="priceRates"></div><p id="priceChanges" class="pricing-message"></p><div class="pricing-details"><span id="priceNext"></span><span id="priceVersion"></span><a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noreferrer"><span data-i18n="官方价表 ↗">官方价表 ↗</span></a><a href="https://developers.openai.com/api/docs/deprecations" target="_blank" rel="noreferrer"><span data-i18n="下架公告 ↗">下架公告 ↗</span></a></div></div></dialog>
 <dialog id="meterDialog" aria-labelledby="meterHeading">
   <div class="dialog-head">
     <h2 id="meterHeading" data-i18n="任务栏设置">任务栏设置</h2>
@@ -247,6 +297,7 @@
         <button type="button" data-value="time" data-i18n="预计时长">预计时长</button>
         <button type="button" data-value="rate" data-i18n="消耗速度">消耗速度</button>
         <button type="button" data-value="balance" data-i18n="仅余额">仅余额</button>
+        <button type="button" id="meterCredits" data-value="credits" data-i18n="周点数" hidden>周点数</button>
       </div>
     </div>
     <div class="meter-range" id="weekRow">
@@ -322,9 +373,9 @@
       <p id="freshInput" class="input-details"></p><p class="input-details" data-i18n="小时图按已索引的响应完成时间统计，可能与总览快照的范围和更新时间不同。">小时图按已索引的响应完成时间统计，可能与总览快照的范围和更新时间不同。</p><dl class="meaning-list"><dt><span data-i18n="统计对象">统计对象</span></dt><dd><span data-i18n="本机保存的 Codex 日志，主代理和子代理都在范围内。未保存或其他设备上的用量不在其中。">本机保存的 Codex 日志，主代理和子代理都在范围内。未保存或其他设备上的用量不在其中。</span></dd><dt><span data-i18n="Token 总量">Token 总量</span></dt><dd><span data-i18n="输入 + 输出。缓存是输入的一部分，推理是输出的一部分，均不重复相加。">输入 + 输出。缓存是输入的一部分，推理是输出的一部分，均不重复相加。</span></dd><dt><span data-i18n="数字单位">数字单位</span></dt><dd><span data-i18n="K = 千，M = 百万，B = 十亿；悬停数值可看完整数字。破折号表示缺少数据或计算依据。">K = 千，M = 百万，B = 十亿；悬停数值可看完整数字。破折号表示缺少数据或计算依据。</span></dd><dt><span data-i18n="更新时间">更新时间</span></dt><dd><span data-i18n="总览按账本快照更新；任务用量按响应索引更新。两者覆盖和更新时间可能不同。">总览按账本快照更新；任务用量按响应索引更新。两者覆盖和更新时间可能不同。</span></dd></dl>
     </section>
     <section id="meaning-cost" data-meaning-topic data-title="费用如何估算" hidden data-i18n-data-title="费用如何估算">
-      <p class="meaning-lead"><span data-i18n="按 API 单价估算，金额单位为美元。">按 API 单价估算，金额单位为美元。</span></p>
+      <p class="meaning-lead"><span data-i18n="按模型和速度档的基础价折算，长上下文不加价。金额仅用于比较用量。">按模型和速度档的基础价折算，长上下文不加价。金额仅用于比较用量。</span></p>
       <dl class="meaning-list"><dt><span data-i18n="这笔金额">这笔金额</span></dt><dd><span data-i18n="只累加已找到价格依据的响应，不代表订阅扣费或官方账单。">只累加已找到价格依据的响应，不代表订阅扣费或官方账单。</span></dd><dt><span data-i18n="部分计价">部分计价</span></dt><dd><span data-i18n="部分响应缺少对应价格，没有计入金额。未计价不等于免费。">部分响应缺少对应价格，没有计入金额。未计价不等于免费。</span></dd><dt><span data-i18n="档位假设">档位假设</span></dt><dd><span data-i18n="日志未记录服务档位的响应按 Standard 参考价估算。">日志未记录服务档位的响应按 Standard 参考价估算。</span></dd><dt><span data-i18n="历史价格">历史价格</span></dt><dd><span data-i18n="已计价记录保留当时使用的价格版本，当前单价更新不会重算旧金额。">已计价记录保留当时使用的价格版本，当前单价更新不会重算旧金额。</span></dd></dl>
-      <details class="meaning-extra"><summary><span data-i18n="查看另一种口径：离线参考费用">查看另一种口径：离线参考费用</span></summary><p><strong id="legacyCostReference"><span data-i18n="离线参考：—">离线参考：—</span></strong><span id="offlineCatalogVersion" class="sub"></span></p><p><span data-i18n="ccusage 的独立离线估算，与上方金额不可相加，也不是已验证的历史官方价格。">ccusage 的独立离线估算，与上方金额不可相加，也不是已验证的历史官方价格。</span></p></details>
+      <p class="input-details" id="cacheCostInfo" hidden><span data-i18n="其中缓存读取">其中缓存读取</span> <strong id="cacheCostAmount"></strong></p>
     </section>
     <section id="meaning-sessions" data-meaning-topic data-title="任务与父子代理" hidden data-i18n-data-title="任务与父子代理">
       <p class="meaning-lead"><span data-i18n="默认一行是一个主会话，合计包含各级子代理。">默认一行是一个主会话，合计包含各级子代理。</span></p>
@@ -336,7 +387,7 @@
     </section>
     <section id="meaning-requests" data-meaning-topic data-title="单次响应列表" hidden data-i18n-data-title="单次响应列表">
       <p class="meaning-lead"><span data-i18n="一行是一次模型响应，一个任务可以有多行。">一行是一次模型响应，一个任务可以有多行。</span></p>
-      <dl class="meaning-list"><dt><span data-i18n="列表范围">列表范围</span></dt><dd><span data-i18n="最近 200 条已索引响应，独立于上方日期；筛选和排序只作用于这批记录。">最近 200 条已索引响应，独立于上方日期；筛选和排序只作用于这批记录。</span></dd><dt><span data-i18n="固定列表">固定列表</span></dt><dd><span data-i18n="保存当前列表快照，防止新响应挤动正在阅读的记录。其他统计仍继续更新；继续更新后回到最新列表。">保存当前列表快照，防止新响应挤动正在阅读的记录。其他统计仍继续更新；继续更新后回到最新列表。</span></dd><dt><span data-i18n="CSV 导出">CSV 导出</span></dt><dd><span data-i18n="导出当前筛选、排序和固定状态下的全部匹配记录，包含代理身份、父任务、路径和会话 ID。">导出当前筛选、排序和固定状态下的全部匹配记录，包含代理身份、父任务、路径和会话 ID。</span></dd><dt><span data-i18n="速度与费用">速度与费用</span></dt><dd><span data-i18n="速度为本地计时估计，单位为 Token/秒；费用为 API 等价美元估算。缺少依据时显示破折号。">速度为本地计时估计，单位为 Token/秒；费用为 API 等价美元估算。缺少依据时显示破折号。</span></dd></dl>
+      <dl class="meaning-list"><dt><span data-i18n="列表范围">列表范围</span></dt><dd><span data-i18n="最近 200 条已索引响应，独立于上方日期；筛选和排序只作用于这批记录。">最近 200 条已索引响应，独立于上方日期；筛选和排序只作用于这批记录。</span></dd><dt><span data-i18n="固定列表">固定列表</span></dt><dd><span data-i18n="保存当前列表快照，防止新响应挤动正在阅读的记录。其他统计仍继续更新；继续更新后回到最新列表。">保存当前列表快照，防止新响应挤动正在阅读的记录。其他统计仍继续更新；继续更新后回到最新列表。</span></dd><dt><span data-i18n="CSV 导出">CSV 导出</span></dt><dd><span data-i18n="导出当前筛选、排序和固定状态下的全部匹配记录，包含代理身份、父任务、路径和会话 ID。">导出当前筛选、排序和固定状态下的全部匹配记录，包含代理身份、父任务、路径和会话 ID。</span></dd><dt><span data-i18n="速度与费用">速度与费用</span></dt><dd><span data-i18n="速度按本机计时估算，单位为 Token/秒。金额按模型基础价折算，缺少依据时显示破折号。">速度按本机计时估算，单位为 Token/秒。金额按模型基础价折算，缺少依据时显示破折号。</span></dd></dl>
     </section>
   </div>
 </dialog>

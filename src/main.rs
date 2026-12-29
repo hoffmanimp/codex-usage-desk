@@ -20,6 +20,7 @@ mod taskbar;
 #[cfg(test)]
 mod tests;
 mod update;
+mod weekly;
 
 use agents::{Mode, Sources};
 use anyhow::{Context, Result, ensure};
@@ -63,6 +64,7 @@ struct App {
     snapshot: RwLock<Arc<collector::Snapshot>>,
     history: Mutex<History>,
     credits: Mutex<Credits>,
+    weekly: weekly::Cache,
     prices: Arc<Mutex<Prices>>,
     sessions: Mutex<Sessions>,
     permits: Arc<Semaphore>,
@@ -78,6 +80,7 @@ impl App {
             rescan: AtomicBool::new(false),
             history: Mutex::new(History::load(&cfg.state)),
             credits: Mutex::new(Credits::load(&cfg.state)),
+            weekly: weekly::Cache::default(),
             prices: Arc::new(Mutex::new(Prices::load(&cfg.state))),
             sessions: Mutex::new(Sessions::default()),
             paused: AtomicBool::new(false),
@@ -154,6 +157,20 @@ impl App {
             data["quotaStatus"] = quota::display(&view.quota, &c.windows);
             view.forecast
                 .attach(&mut data["quotaStatus"], &c.forecast, ts);
+            if self.mode == Mode::Codex
+                && let Some(buckets) = data["quotaStatus"]["buckets"].as_array_mut()
+            {
+                for bucket in buckets.iter_mut().filter(|b| b["limitId"] == "codex") {
+                    for slot in ["primary", "secondary"] {
+                        let window = &mut bucket[slot];
+                        if window["minutes"].as_f64() == Some(10080.)
+                            && let Some(value) = self.weekly.hint(window, ts, false)
+                        {
+                            window["remainingCredits"] = json!(value);
+                        }
+                    }
+                }
+            }
             data["quota"] = data["quotaStatus"]["buckets"][0].clone();
         }
         data["live"] = model::speed(&view.live, ts, window);
@@ -297,6 +314,21 @@ async fn dispatch(
     };
     if method == Method::POST {
         return match path {
+            "/api/quota/weekly" if mode == Mode::Codex => {
+                let update = match (p.get("from"), p.get("to"), p.get("clear")) {
+                    (None, None, None) => None,
+                    (None, None, Some(s)) if s == "1" => Some(Vec::new()),
+                    (Some(a), Some(b), None) => {
+                        match weekly::interval(a.parse().unwrap_or(0), b.parse().unwrap_or(0)) {
+                            Ok(v) => Some(v),
+                            Err(_) => return failure("invalid_query"),
+                        }
+                    }
+                    _ => return failure("invalid_query"),
+                };
+                weekly::Cache::request(&app, update, p.get("refresh").is_some_and(|v| v == "1"));
+                Json(app.weekly.snapshot()).into_response()
+            }
             "/api/refresh" if mode != Mode::Codex => {
                 app.rescan.store(true, Ordering::Relaxed);
                 Json(json!({"started":true})).into_response()
@@ -364,7 +396,7 @@ async fn dispatch(
             if let Some(version)=prices.versions.iter().find(|v|text(&v["id"])==id){Json(version.as_ref()).into_response()}else{failure("not_found")}
         }
         "/api/sessions"|"/api/sessions/detail"|"/api/quota/history"=>query(app,path,p).await,
-        "/api/refresh"|"/api/pricing/check"|"/api/reset-credits/refresh"|"/api/quota/interval"|"/api/agy/usage"|"/api/pause"=>failure("forbidden"),
+        "/api/refresh"|"/api/pricing/check"|"/api/reset-credits/refresh"|"/api/quota/interval"|"/api/agy/usage"|"/api/pause"|"/api/quota/weekly"=>failure("forbidden"),
         _=>asset(path,&headers,method==Method::HEAD),
     }
 }
@@ -395,6 +427,8 @@ fn asset(path: &str, headers: &HeaderMap, head: bool) -> Response {
         "sessions.js",
         "sessions.css",
         "quota.js",
+        "weekly.js",
+        "weekly.css",
         "forecast.js",
         "projection.js",
         "meter.js",
@@ -514,6 +548,12 @@ async fn background(app: Arc<App>) {
                 json!({"cpu":p.cpu_usage(),"memoryMb":p.memory() as f64/1048576.0});
         }
         let selected = app.credits.lock().unwrap().refresh.active(now());
+        if selected == Some(Mode::Codex)
+            && !app.paused.load(Ordering::Relaxed)
+            && app.weekly.watching(now())
+        {
+            weekly::Cache::request(&app, None, false);
+        }
         if selected == Some(Mode::Agy) {
             if let Ok(agy) = app.sources.get(&app, Mode::Agy) {
                 Credits::start(agy, false);
@@ -546,6 +586,12 @@ async fn main() -> Result<()> {
     if args == ["--version"] {
         println!("Codex Usage Desk {VERSION}");
         return Ok(());
+    }
+    if args
+        .iter()
+        .any(|s| matches!(s.as_str(), "--local-codex" | "--codex-only"))
+    {
+        return weekly::offline(&config()?, &args);
     }
     if let [flag, name] = args.as_slice()
         && flag == "--statusline"

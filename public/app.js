@@ -74,23 +74,6 @@ async function poll() {
   } finally { if(current===sequence&&!document.hidden)timer=setTimeout(poll,interval); }
 }
 
-function offlineCostReference(history) {
-  if (!history.available) return I18n.t('离线参考：—');
-  const missing = new Set();
-  let hasPricedUsage = false;
-  for (const day of history.daily) {
-    for (const [model, usage] of Object.entries(day.models || {})) {
-      if (usage.missingPricing) missing.add(model);
-      else if (usage.totalTokens > 0) hasPricedUsage = true;
-    }
-  }
-  if (!missing.size) return I18n.tpl`离线参考 ${amount(history.total.cost)}`;
-  const label = hasPricedUsage
-    ? I18n.tpl`离线参考（部分模型）${amount(history.total.cost)}`
-    : I18n.t('离线参考暂不可用');
-  return I18n.tpl`${label} · ccusage 离线价表缺少 ${[...missing].join(I18n.lang === 'en' ? ', ' : '、')} 的单价。`;
-}
-
 function render() {
   const {history:h,historyStatus:hs,collector:c,live:l,resources:r,now}=data;
   $('headerDate').textContent=longDate.format(now);
@@ -117,6 +100,7 @@ function render() {
   if(DeskModes.codex)renderPricing();
   DeskModes.summary(data);
   $('generationTps').textContent=decimal(l.generation);$('effectiveTps').textContent=decimal(l.effective);
+  $('effectiveTps').title=l.pairedCount?I18n.tpl`同批对比 · ${l.pairedCount} 次。全部含等待速度 ${decimal(l.overallEffective)} Token/秒`:I18n.tpl`有效总耗时 · ${l.timedCount} 次`;
   $('throughput').textContent=decimal(l.throughput);
   $('responseCount').textContent=I18n.tpl`${num(l.count)} 次`;$('timedCount').textContent=I18n.tpl`${l.streamCount} / ${l.count} 次`;
   $('medianTps').textContent=l.median==null?'—':I18n.tpl`${decimal(l.median)} Token/秒`;
@@ -128,16 +112,17 @@ function renderOverview() {
   metric('totalTokens',h.available?compact(h.total.tokens):'—',h.available?num(h.total.tokens):'');
   metric('cacheRate',h.available?percent(h.total.cacheRate):'—');
   metric('outputTokens',h.available?compact(h.total.output):'—',num(h.total.output));
-  metric('cost',data.versionedCost?.amount!=null?amount(data.versionedCost.amount):'—');
+  metric('cost',data.versionedCost?.amount!=null?amount(data.versionedCost.amount):'—',
+    DeskModes.codex?I18n.t('按基础价折算，长上下文不加价。'):'');
   const vc=data.versionedCost;
   $('versionCostCoverage').textContent=vc?I18n.tpl`${vc.priced} / ${vc.records} 次响应已计价`:I18n.t('等待计价');
   if(DeskModes.codex){
-    $('legacyCostReference').textContent=offlineCostReference(h);
-    const version=data.historyStatus?.version;
-    $('offlineCatalogVersion').textContent=version?' · ccusage '+version:'';
+    const hasCache=Number.isFinite(vc?.cachedAmount)&&vc.amount>0;
+    $('cacheCostInfo').hidden=!hasCache;
+    $('cacheCostAmount').textContent=hasCache?amount(vc.cachedAmount)+' · '+percent(vc.cachedAmount/vc.amount):'';
   }
   $('costCoverageBadge').textContent=vc?.assumed?I18n.t('含档位假设'):vc?.unpriced?(vc.priced?I18n.t('部分计价'):I18n.t('未计价')):'USD';
-  $('costCoverageBadge').title=!DeskModes.codex?I18n.t('日志估算费用'):vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('API 等价估算，非实际账单');
+  $('costCoverageBadge').title=!DeskModes.codex?I18n.t('日志估算费用'):vc?.assumed?I18n.tpl`${vc.assumed} 条档位未知，按 Standard 参考价估算`:I18n.t('按基础价折算，长上下文不加价。');
   $('cacheMeta').textContent=h.available?I18n.tpl`缓存读取 ${compact(h.total.cached)}`:'—';
   $('freshInput').textContent=h.available?I18n.tpl`未缓存输入 ${compact(h.total.input)}${h.total.written?I18n.tpl` · 写入 ${compact(h.total.written)}`:''}`:I18n.t('等待快照');
   $('reasoningMeta').textContent=h.available?I18n.tpl`推理 ${compact(h.total.reasoning)} · ${percent(h.total.output?h.total.reasoning/h.total.output:0)}`:I18n.t('等待快照');
@@ -162,6 +147,7 @@ function drawSpeed() {
   const count = data.live.outlierCount;
   exclusions.hidden = !count;
   exclusions.textContent = count ? I18n.tpl`已过滤异常计时（${num(count)} 次响应）` : '';
+  if(count&&!data.live.streamCount&&data.live.timedCount)exclusions.textContent=I18n.tpl`已排除 ${num(count)} 次异常计时，仅显示含等待速度`;
   const container=$('speedChart'),width=Math.max(container.clientWidth,250),height=190;
   const points=data.live.points.slice().sort((a,b)=>a.at-b.at),valid=points.filter(p=>p.generation!=null||p.effective!=null);
   if(!valid.length){container.innerHTML=I18n.t('<div class="empty-chart">暂无计时样本</div>');return;}
@@ -279,7 +265,7 @@ function renderPricing(){
 }
 function renderPriceRates(){
   if(!viewedPriceVersion)return;
-  const v=viewedPriceVersion,search=$('priceModelSearch').value,context=$('priceLongContext').checked?'long':'short';
+  const v=viewedPriceVersion,search=$('priceModelSearch').value,context='short';
   const rows=[];
   for(const [model,tiers]of Object.entries(v.models)){
     if (!DeskRequests.matchesModel(model, search)) continue;
@@ -293,7 +279,7 @@ function renderPriceRates(){
   } else {
     $('priceRates').innerHTML=I18n.t('<table><thead><tr><th>模型</th><th>档位</th><th>输入</th><th>缓存读</th><th>缓存写</th><th>输出</th></tr></thead><tbody>')+rows.join('')+'</tbody></table>';
   }
-  $('priceVersionInfo').textContent=I18n.tpl`发现 ${fullTime(v.observedAt)} · 生效时间未确认 · USD / 百万 token · ${context==='long'?'>':'≤'} ${Object.values(v.models)[0]?.standard?.threshold||272000} 输入 token`;
+  $('priceVersionInfo').textContent=fullTime(v.observedAt)+' · '+I18n.t('模型基础价 · 美元 / 百万 Token');
   const kinds={baseline:I18n.t('基线'),added:I18n.t('新增'),missing:I18n.t('不再列价'),changed:I18n.t('调价'),deprecation:I18n.t('下架公告')};
   $('priceChanges').textContent=I18n.t('该版本变更：')+v.changes.map(c=>`${kinds[c.kind]||c.kind} ${c.kind==='baseline'?I18n.t(c.model):c.model}${c.shutdownDate?' ('+c.shutdownDate+')':''}`).join(I18n.lang==='en'?'; ':'；');
 }
@@ -452,7 +438,6 @@ $('priceHistoryBtn').addEventListener('click',()=>{
 $('closePriceDialog').addEventListener('click',()=>$('priceDialog').close());
 $('priceVersionSelect').addEventListener('change',loadPriceVersion);
 $('priceModelSearch').addEventListener('input',renderPriceRates);
-$('priceLongContext').addEventListener('change',renderPriceRates);
 $('pauseBtn').addEventListener('click',()=>{if(data)action(`/api/pause?value=${!data.collector.paused}`);});
 $('modelFilter').addEventListener('change',()=>{page=0;renderTable();});
 $('requestAgentFilter').addEventListener('change',()=>{page=0;renderTable();});
@@ -510,5 +495,6 @@ for (const id of ['speedChart','historyChart']) {
 }
 document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)poll();});
 DeskUpdates.init(()=>data);
+DeskWeekly.init(()=>data);
 let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(data){drawSpeed();drawHistory();}},150);});
 poll();

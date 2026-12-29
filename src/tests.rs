@@ -199,6 +199,47 @@ fn burst_filter_does_not_discard_output_or_the_other_clock() {
     assert_eq!(s["outlierCount"], 1);
 }
 #[test]
+fn long_runs_of_delivery_bursts_do_not_train_the_rate_filter() {
+    let mut s = Samples::default();
+    let mut fast = r("batch");
+    fast.output = 741;
+    fast.stream = Some(32);
+    fast.duration = Some(17980);
+    fast.timing_version = 2;
+    fast.first_delay = Some(17948);
+    for _ in 0..600 {
+        s.add(&fast)
+    }
+    let limits = s.limits();
+    assert!(limits.screen(&mut fast));
+    assert_eq!(
+        (fast.stream, fast.duration, fast.first_delay),
+        (None, Some(17980), None)
+    );
+    let data = model::speed(&[fast.clone()], now(), 300);
+    assert!(data["generation"].is_null() && data["median"].is_null());
+    assert_eq!(data["tokens"], 741);
+    assert!(
+        data["effective"]
+            .as_f64()
+            .is_some_and(|v| (41.0..42.).contains(&v))
+    );
+    let paired = model::speed(&[fast, r("clean")], now(), 300);
+    assert_eq!(paired["pairedCount"], 1);
+    assert_eq!(paired["effective"], 10.);
+    assert_ne!(paired["effective"], paired["overallEffective"]);
+    let mut longer = r("tail");
+    longer.output = 663;
+    longer.stream = Some(1666);
+    longer.duration = Some(21504);
+    longer.timing_version = 2;
+    assert!(limits.screen(&mut longer));
+    assert!(longer.stream.is_none() && longer.duration.is_some());
+    let mut recovered = r("measured");
+    recovered.timing_version = 2;
+    assert!(!limits.screen(&mut recovered));
+}
+#[test]
 fn high_rates_are_checked_only_against_peers() {
     let mut samples = Samples::default();
     for _ in 0..9 {
@@ -249,6 +290,118 @@ fn price_versions_follow_request_time_and_preserve_unknown() {
     assert_eq!(quote(&rec, &versions)["long"], false);
     rec.input += 1;
     assert_eq!(quote(&rec, &versions)["long"], true);
+}
+#[test]
+fn base_rates_keep_historical_speed_cache_write_and_output_categories() {
+    let mut rec = r("old");
+    rec.requested_at = Some(1000);
+    rec.input = 300000;
+    rec.cached = 280000;
+    rec.written = Some(1000);
+    rec.cache_write_ttl = Some("12h".into());
+    rec.output = 10000;
+    let versions = vec![price_version(1)];
+    let frozen = quote(&rec, &versions);
+    assert_eq!(frozen["amount"], 0.684);
+    assert_eq!(frozen["cachedAmount"], 0.112);
+    assert_eq!(frozen["long"], true);
+    let mut next = (*price_version(2000)).clone();
+    next["id"] = json!("new");
+    next["models"]["gpt-test"]["standard"]["short"][0] = json!(90);
+    let new = Arc::new(next);
+    let both = vec![versions[0].clone(), new.clone()];
+    let mut legacy = frozen.clone();
+    legacy["basis"] = Value::Null;
+    legacy["amount"] = json!(1.168);
+    let mut no_ttl = legacy.clone();
+    pricing::normalize_base(&mut legacy, &vec![new]);
+    assert!(legacy["amount"].is_null());
+    pricing::normalize_base(&mut legacy, &both);
+    assert_eq!(legacy["amount"], 0.684);
+    assert_eq!(explain(&legacy, &both)["parts"][2]["rate"], 20);
+    assert_eq!(explain(&legacy, &both)["parts"][3]["rate"], 40);
+    no_ttl["usage"]["cacheWriteTtl"] = Value::Null;
+    pricing::normalize_base(&mut no_ttl, &both);
+    assert!(no_ttl["amount"].is_null());
+    rec.written = Some(0);
+    rec.tier = "priority".into();
+    let fast = quote(&rec, &versions);
+    assert_eq!(fast["amount"], 1.344);
+    rec.input = 272000;
+    rec.cached = 270000;
+    let edge = quote(&rec, &versions);
+    rec.input += 1;
+    let long = quote(&rec, &versions);
+    assert!(
+        (long["amount"].as_f64().unwrap() - edge["amount"].as_f64().unwrap() - 16e-6).abs() < 1e-10
+    );
+}
+#[test]
+fn upgrading_old_costs_once_keeps_both_forecast_windows_and_all_tokens() {
+    let (_dir, _cfg, db) = fixture();
+    let versions = vec![price_version(10)];
+    let mut rec = r("legacy");
+    let today = day_start(now());
+    rec.at = today + 60000;
+    rec.input = 300000;
+    rec.cached = 280000;
+    rec.output = 10000;
+    rec.total = 310000;
+    db::insert(&db, &rec, &versions).unwrap();
+    let mut charge = quote(&rec, &versions);
+    charge.as_object_mut().unwrap().remove("basis");
+    charge.as_object_mut().unwrap().remove("cachedAmount");
+    charge["amount"] = json!(1.144);
+    db.execute(
+        "update charges set data=?1,amount=1.144",
+        [charge.to_string()],
+    )
+    .unwrap();
+    let at = now();
+    let mut last = Value::Null;
+    for i in 0..=12 {
+        let t = at - (12 - i) * 5 * 60000;
+        last = json!({"limitId":"codex","time":t,
+          "primary":{"minutes":300,"resetAt":at/1000+3600,"usedPercent":20+i},
+          "secondary":{"minutes":10080,"resetAt":at/1000+86400,"usedPercent":4+i}});
+        db.execute(
+            "INSERT INTO quota_observations VALUES('codex',?,?)",
+            rusqlite::params![t, last.to_string()],
+        )
+        .unwrap();
+    }
+    let view = || {
+        let history = forecast::Series::load(&db, at).unwrap();
+        let mut status = json!({"buckets":[last]});
+        history.attach(&mut status, &forecast::Series::default(), at);
+        status
+    };
+    let before = view();
+    for k in ["primary", "secondary"] {
+        assert!(
+            before["buckets"][0][k]["forecasts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["perHour"].as_f64() == Some(12.))
+        );
+    }
+    for _ in 0..2 {
+        db::normalize_codex_costs(&db, &versions).unwrap();
+        assert_eq!(view(), before);
+        let hourly = db::hourly_usage(&db, today).unwrap();
+        let daily = db::daily_prices(&db).unwrap();
+        assert_eq!(hourly[0]["input"], 300000);
+        assert_eq!(hourly[0]["output"], 10000);
+        assert_eq!(hourly[0]["amount"], 0.672);
+        assert_eq!(daily[0]["amount"], 0.672);
+        assert_eq!(daily[0]["cachedAmount"], 0.112);
+        for days in [1, 7, 30] {
+            let overview = overview(&Value::Null, &daily, days, at, false, false);
+            assert_eq!(overview["versionedCost"]["amount"], 0.672);
+            assert_eq!(overview["versionedCost"]["cachedAmount"], 0.112);
+        }
+    }
 }
 #[test]
 fn ledger_restarts_and_new_rates_preserve_paid_rows() {
